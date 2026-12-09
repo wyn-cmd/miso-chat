@@ -1,0 +1,46 @@
+# Adds Caddy, which serves the site over https, and turns the secure login cookie on.
+# Use it together with docker-compose.yml:
+#     docker compose -f docker-compose.yml -f docker-compose.https.yml up -d
+# It needs Compose 2.23 or newer, MISO_DOMAIN in .env, a DNS record for that name pointing at this computer, and ports 80 and 443
+# open to it. Steps: docs/DOCKER.md
+services:
+  miso-chat:
+    environment:
+      MISO_COOKIE_SECURE: "1"
+      # The network below. Caddy is the only thing on it that talks to the server.
+      MISO_TRUSTED_PROXIES: 172.28.0.0/24
+
+  caddy:
+    image: caddy:2
+    container_name: miso-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      MISO_DOMAIN: ${MISO_DOMAIN:?Set MISO_DOMAIN in .env to the name you will use, such as chat.example.com}
+    volumes:
+      - caddy-data:/data
+    configs:
+      - source: caddyfile
+        target: /etc/caddy/Caddyfile
+    depends_on:
+      - miso-chat
+
+# The Caddyfile is kept here, so there is no file to download or mount. Caddy reads MISO_DOMAIN itself,
+# and the doubled dollar sign stops Compose from replacing it first.
+configs:
+  caddyfile:
+    content: |
+      {$$MISO_DOMAIN} {
+          reverse_proxy miso-chat:8000
+      }
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
+
+volumes:
+  caddy-data:

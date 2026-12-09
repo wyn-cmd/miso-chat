@@ -388,6 +388,124 @@ function foldAccents(text) {
   return out.normalize("NFC");
 }
 
+// ---- Birthdays -----------------------------------------------------------------------------------------------
+// A character's birthday comes from its card as {text: "MM-DD" or "YYYY-MM-DD", sign}. A candle shows beside the
+// character on that day, by the reader's own date. Tapping it sprays confetti and opens a note with a few lines the
+// reader might send. Nothing is posted to the chat; the reader types whatever they want.
+const CANDLE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9.5" y="10" width="5" height="11" rx="1" fill="currentColor"/>'
+  + '<path d="M12 2c1.7 2.5 2.7 4 2.7 5.7a2.7 2.7 0 0 1-5.4 0C9.3 6 10.3 4.5 12 2z" fill="#f5b041"/></svg>';
+
+function birthdayIsToday(info) {
+  // True when the card's birthday falls on today's date for the reader. A missing or odd date is never today.
+  if (!info || !info.text) return false;
+  const m = /(\d{2})-(\d{2})$/.exec(info.text);
+  if (!m) return false;
+  const now = new Date();
+  return Number(m[1]) === now.getMonth() + 1 && Number(m[2]) === now.getDate();
+}
+
+function candleButton(name, info) {
+  // The candle beside a character on its birthday, or null. Its click is kept from the surrounding control.
+  if (!birthdayIsToday(info)) return null;
+  const candle = document.createElement("span");
+  candle.className = "birthday-candle";
+  candle.setAttribute("role", "button");
+  candle.setAttribute("tabindex", "0");
+  candle.setAttribute("aria-label", window.tr("It is {name}'s birthday today. Tap to celebrate.", { name: name }));
+  candle.title = window.tr("Birthday today");
+  candle.innerHTML = CANDLE_SVG;   // fixed markup only; the name is never put in as HTML
+  const open = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    celebrateBirthday(name, info, candle);
+  };
+  candle.addEventListener("click", open);
+  candle.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") open(e);
+  });
+  return candle;
+}
+
+function sprayConfetti(anchor) {
+  // Confetti from the candle across the page for about three seconds. Skipped when the reader asks for less motion.
+  if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const old = document.querySelector("canvas.confetti-canvas");
+  if (old) old.remove();
+  const canvas = document.createElement("canvas");
+  canvas.className = "confetti-canvas";
+  const dpr = window.devicePixelRatio || 1;
+  const width = window.innerWidth, height = window.innerHeight;
+  canvas.width = width * dpr;
+  canvas.height = height * dpr;
+  document.body.appendChild(canvas);
+  const ctx = canvas.getContext("2d");
+  ctx.scale(dpr, dpr);
+  const r = anchor.getBoundingClientRect();
+  const x0 = r.left + r.width / 2, y0 = r.top + r.height / 2;
+  const colours = ["#f5b041", "#e74c3c", "#3498db", "#2ecc71", "#9b59b6", "#f1c40f", "#ff7eb6"];
+  const parts = Array.from({ length: 140 }, () => {
+    const angle = Math.random() * Math.PI * 2;
+    const speed = 4 + Math.random() * 8;
+    return { x: x0, y: y0, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed - 5,
+             w: 6 + Math.random() * 6, h: 4 + Math.random() * 4, rot: Math.random() * 6,
+             vr: (Math.random() - 0.5) * 0.3, colour: colours[Math.floor(Math.random() * colours.length)] };
+  });
+  const started = performance.now();
+  function frame(now) {
+    ctx.clearRect(0, 0, width, height);
+    for (const p of parts) {
+      p.vy += 0.2;
+      p.vx *= 0.99;
+      p.x += p.vx;
+      p.y += p.vy;
+      p.rot += p.vr;
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.rot);
+      ctx.fillStyle = p.colour;
+      ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+      ctx.restore();
+    }
+    if (now - started < 3000) requestAnimationFrame(frame);
+    else canvas.remove();
+  }
+  requestAnimationFrame(frame);
+}
+
+function birthdayDialog() {
+  // One dialog for the page, built the first time a candle is tapped.
+  let dlg = document.getElementById("birthdayDlg");
+  if (dlg) return dlg;
+  dlg = document.createElement("dialog");
+  dlg.id = "birthdayDlg";
+  dlg.className = "birthday-dlg";
+  dlg.innerHTML = '<h2 id="birthdayTitle"></h2><p id="birthdaySign"></p><p id="birthdayHint"></p>'
+    + '<ul id="birthdayLines"></ul><form method="dialog"><button class="ghost" value="close"></button></form>';
+  dlg.querySelector("form button").textContent = window.tr("Close");
+  document.body.appendChild(dlg);
+  return dlg;
+}
+
+function celebrateBirthday(name, info, anchor) {
+  // The confetti starts from the candle that was tapped, and the note opens over it.
+  const dlg = birthdayDialog();
+  const tr = window.tr;
+  dlg.querySelector("#birthdayTitle").textContent = tr("It's {name}'s birthday today", { name: name });
+  dlg.querySelector("#birthdaySign").textContent = info && info.sign
+    ? tr("{name}'s star sign is {sign}.", { name: name, sign: info.sign }) : "";
+  dlg.querySelector("#birthdayHint").textContent = tr("You could wish them luck, or just remind them it is their day. Here are a few lines you might use:");
+  const list = dlg.querySelector("#birthdayLines");
+  list.textContent = "";
+  for (const line of [tr("Happy birthday, I hope it's a good one."), tr("Good luck with your birthday today!"),
+                      tr("Don't forget, it's your birthday today.")]) {
+    const li = document.createElement("li");
+    li.textContent = line;
+    list.appendChild(li);
+  }
+  if (anchor) sprayConfetti(anchor);
+  if (!dlg.open) dlg.showModal();
+}
+
 function el(tag, text, cls) {
   const node = document.createElement(tag);
   if (text !== undefined && text !== null) node.textContent = String(text);

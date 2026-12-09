@@ -126,6 +126,10 @@ Open http://127.0.0.1:8000 in a browser. On a new install the first account is `
 
 Run the web app from the project folder, because character folders are read relative to it.
 
+### Docker
+
+A ready-made image, with Tesseract and ffmpeg included, is published as `ghcr.io/wyn-cmd/miso-chat`. With Docker and a Gemini key, `docker compose up -d` starts it. Setup, https with the secure login cookie, backups and updates are in [docs/DOCKER.md](docs/DOCKER.md).
+
 ## Desktop app
 
 The same app can run in its own window, packaged for Windows, macOS and Linux. The window is a small Electron shell that starts the frozen server on a free loopback port and loads it; the server, the pages and the database are the same as the web app.
@@ -188,7 +192,7 @@ An entry can also have secondary keys, combined with the main keys by AND or NOT
 
 A character can also add to its own Mind Palace. Automatic entries are off by default. Turn them on in Settings, Mind Palace, under Automatic entries. Every few turns (1 to 10, three by default) the model reads the recent chat and suggests up to three entries. Only the suggestion whose keys come up most in the last 30 messages is kept. The model can also correct an automatic entry when the chat changes what it says, up to two corrections per check.
 
-The account keeps up to 20 automatic entries by default, 1 to 60 in the settings. When the limit is reached, the model must name one automatic entry to replace. Automatic entries are marked "Added automatically" in the list, and you can edit or delete them like any other entry. Your own entries are never changed by the model. Automatic entries apply to characters, not group chats, and each check is one model request counted against the account.
+The account keeps up to 12 automatic entries by default, 2 to 20 in the settings. When the limit is reached, the model must name one automatic entry to replace. Automatic entries are marked "Added automatically" in the list, and you can edit or delete them like any other entry. Your own entries are never changed by the model. Automatic entries apply to characters, not group chats, and each check is one model request counted against the account.
 
 ### Episodic memory
 

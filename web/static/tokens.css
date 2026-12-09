@@ -60,6 +60,12 @@
   --input: var(--color-paper-2); --chip: var(--color-paper-3);
   --char-bg: transparent; --char-hover: var(--color-paper-2); --char-line: transparent;
   --char-active-bg: var(--color-paper-3); --char-active-line: var(--color-accent);
+  /* the memory graph's node colours, one per kind of thing it holds (memgraph.js) */
+  --graph-facts: var(--accent); --graph-relationships: var(--accent-2); --graph-locations: var(--color-jade);
+  --graph-plot: var(--error); --graph-secrets: var(--color-muted); --graph-connections: var(--ink);
+  --graph-palace: color-mix(in oklab, var(--color-jade) 55%, var(--color-ink));
+  --graph-event: color-mix(in oklab, var(--accent-2) 60%, var(--color-ink));
+  --graph-outlook: var(--muted); --graph-other: var(--border-strong);
   --error: var(--color-error); --on-accent: var(--color-accent-ink); --em: var(--color-ink-2);
   --radius: var(--radius-card); --radius-sm: 4px; --shadow: var(--shadow-card);
   --font-sans: var(--font-body);

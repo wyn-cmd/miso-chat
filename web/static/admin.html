@@ -82,6 +82,14 @@
       <p class="muted">Both are on by default. Turning one off stops it being read, refreshed and shown to users.</p>
       <label>Off-screen director model calls across the server per day <input id="s_offscreen_daily_cap" type="number" min="1" required></label>
       <p class="muted">Off-screen life writes one short pass per chat each day, and a user can ask for another pass from the chat's settings. These calls are not counted against any user's requests or tokens, so this cap is the only limit on them.</p>
+      <label>Decision model (optional) <input id="s_decision_model" maxlength="100" placeholder="for example gemini-3.5-flash-lite or deepseek:deepseek-chat"></label>
+      <p class="muted">When set, this model picks each reply's emotion in one-to-one chats, group chats and novels, and how far the affection, trust and mood affinity move in one-to-one chats, instead of the keyword rules. It also decides the birthday cases: a mention, or a kind act on the character's birthday. It reads the last messages, the Mind Palace entries that match, open tensions and the card. If it fails, the chats go back to their own emotion instruction and the keyword rules for five minutes, then it is tried again. Its calls are not counted against any user's requests or tokens yet.</p>
+      <p class="muted" id="decisionStatus"></p>
+      <div class="row"><button type="button" id="decisionTestBtn" class="ghost">Test model performance</button></div>
+      <p class="muted">Runs a fixed set of decisions with long contexts against the model typed above, or the one set above if that box is empty. It reports the average time and how many answers were right. Nothing is saved.</p>
+      <div id="decisionTestResult"></div>
+      <label>Writer model (optional) <input id="s_writer_model" maxlength="100" placeholder="for example opencode/beam-free"></label>
+      <p class="muted">The model that writes character profiles and drafts from a card or an uploaded file. Empty keeps the built-in Gemini list. Set an opencode model, such as opencode/beam-free, to run the writers on opencode, with no fallback to Gemini.</p>
       <label>Budget alert webhook (optional) <input id="s_budget_webhook_url" type="url" maxlength="500" placeholder="https://hooks.example.com/..."></label>
       <p class="muted">Posted as JSON when a user's daily, weekly or monthly token budget reaches 80% and again at 100%. Leave empty to turn it off.</p>
         <button type="submit">Save limits</button>
@@ -103,9 +111,9 @@
     </section>
 <section>
 <h2>Tiers</h2>
-<p class="muted">Each tier's monthly token cap, its daily and weekly limits (percent of the monthly cap; defaults 10% and 20%), the providers it may use, and models it may not use. Admins have no tier and no cap. A limit set on a user row overrides the tier's figure.</p>
+<p class="muted">Each tier's monthly token cap, its daily and weekly limits in tokens (an empty field uses the percent of the monthly cap: 10% daily, 20% weekly), the providers it may use, and models it may not use. Admins have no tier and no cap. A limit set on a user row overrides the tier's figure.</p>
 <table>
-<thead><tr><th>Tier</th><th>Users</th><th>Tokens today / this week / this month</th><th>Monthly token cap</th><th>Daily limit (% of monthly)</th><th>Weekly limit (% of monthly)</th><th>Providers allowed</th><th>Models blocked</th><th></th></tr></thead>
+<thead><tr><th>Tier</th><th>Users</th><th>Tokens today / this week / this month</th><th>Monthly token cap</th><th>Daily limit (tokens)</th><th>Weekly limit (tokens)</th><th>Providers allowed</th><th>Models blocked</th><th></th></tr></thead>
 <tbody id="tiers"></tbody>
 </table>
 <p id="tiersMsg" class="muted"></p>

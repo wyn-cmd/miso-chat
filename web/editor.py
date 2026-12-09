@@ -18,7 +18,7 @@ from PIL import Image, ImageOps
 
 import sandbox
 from charname import check_display, folder_for
-from web import profiles, examples, relationship
+from web import profiles, examples, relationship, zodiac
 
 COLOUR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 AUTHOR_NOTE_FILE = "author_note.md"
@@ -151,14 +151,17 @@ def read_card(root, name):
             author_note = f.read()
     m = re.search(r"^\s*[-*]?\s*colou?r\s*:\s*(.+)$", card, re.I | re.M)
     colour = m.group(1).split("/")[0].strip() if m else ""
+    # The birthday as the editor shows it (MM-DD or YYYY-MM-DD), and the star sign derived from it.
+    bday = zodiac.card_birthday(card)
     return {"name": name, "card": card, "context": context, "colour": colour, "author_note": author_note,
+            "birthday": bday["text"] if bday else "", "star_sign": bday["sign"] if bday else "",
             "relationship": relationship.read(path),
             "has_icon": icon_path(root, name) is not None, "backgrounds": background_ids(root, name), "sandbox": sandbox.is_enabled(path),
             "profile": profiles.read_profile(path), "examples": examples.load(path)}
 
 
 def write_card(root, name, card, context, colour_hex, creating, sandbox_on=None, profile=None, example_messages=None,
-               author_note=None, relationship_settings=None):
+               author_note=None, relationship_settings=None, birthday=None):
     # profile is the card's headline, info and tags. Blank headline and info leave the saved profile
     # alone, so the background writer can still fill it in later. example_messages is None when the caller does not
     # manage them, which leaves the saved list as it is; a list replaces it (an empty list removes the file).
@@ -195,6 +198,18 @@ def write_card(root, name, card, context, colour_hex, creating, sandbox_on=None,
     elif creating:
         raise EditorError("Colour must be a hex code such as #c0392b.")
     # on an existing character, a colour name such as 'Crimson' is kept as it is in the card
+    # The birthday: None leaves the card's line alone (only the star sign is brought into step with it); a value
+    # sets it; a blank value removes it. A bad date is refused before anything is written.
+    if birthday is None:
+        card = zodiac.sync_star_sign(card)
+    elif str(birthday).strip():
+        try:
+            year, month, day = zodiac.parse_birthday(str(birthday))
+        except zodiac.BirthdayError as err:
+            raise EditorError(str(err)) from None
+        card = zodiac.set_lines(card, zodiac.canonical(year, month, day))
+    else:
+        card = zodiac.set_lines(card, "")
     os.makedirs(path, exist_ok=True)
     _atomic_write(os.path.join(path, "character.md"), card)
     if sandbox_on is not None:      # None leaves the flag as it is

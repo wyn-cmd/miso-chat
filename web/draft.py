@@ -62,11 +62,11 @@ def _parse(raw):
     }
 
 
-def draft_character(client, text, on_call=None, gate=None, wait_timeout=None, priority=False):
+def draft_character(client, text, on_call=None, gate=None, wait_timeout=None, priority=False, models=None):
     # One call per attempt, falling through the model list. Each attempt takes a rate slot first,
-    # the same as the profile writer, so the per-minute limit holds.
+    # the same as the profile writer, so the per-minute limit holds. models: the admin's writer model list, or None.
     last = None
-    for model in profiles.GEN_MODELS:
+    for model in (models or profiles.GEN_MODELS):
         if gate is not None and not gate.wait(wait_timeout, priority=priority):
             raise profiles.ProfileBusy("the writer is busy, try again in a minute")
         try:

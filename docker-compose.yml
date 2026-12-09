@@ -1,0 +1,25 @@
+# Miso Chat. Put GEMINI_API_KEY in a file called .env beside this one, then run:
+#     docker compose up -d
+# Full steps, https and backups: docs/DOCKER.md
+services:
+  miso-chat:
+    image: ghcr.io/wyn-cmd/miso-chat:latest
+    container_name: miso-chat
+    restart: unless-stopped
+    ports:
+      # Reachable from this computer only. Set MISO_BIND=0.0.0.0 in .env to open it to your network.
+      - "${MISO_BIND:-127.0.0.1}:${MISO_PORT:-8000}:8000"
+    environment:
+      GEMINI_API_KEY: ${GEMINI_API_KEY:?Set GEMINI_API_KEY in a .env file beside docker-compose.yml}
+      # Add MISO_SECRET_KEY here only if you want to choose the key yourself. Left out, the server makes one on
+      # first start and keeps it on the volume.
+      # MISO_SECRET_KEY: ${MISO_SECRET_KEY}
+      # 0 works over plain http. Change to 1 only when you reach the site over https.
+      MISO_COOKIE_SECURE: ${MISO_COOKIE_SECURE:-0}
+      # Address or network of your reverse proxy, such as 172.18.0.0/16. Leave empty without one.
+      MISO_TRUSTED_PROXIES: ${MISO_TRUSTED_PROXIES:-}
+    volumes:
+      - miso-state:/state
+
+volumes:
+  miso-state:

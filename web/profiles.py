@@ -247,11 +247,12 @@ def tag_counts(root, folders):
     return sorted(({"name": k, "count": v} for k, v in counts.items()), key=lambda x: (-x["count"], x["name"]))
 
 
-def generate(client, card, on_call=None, gate=None, wait_timeout=None, priority=False, known_tags=None):
+def generate(client, card, on_call=None, gate=None, wait_timeout=None, priority=False, known_tags=None, models=None):
     # One call per attempt, falling through the model list. Each attempt takes a rate slot first,
-    # retries included, so the per-minute limit holds even when a model fails.
+    # retries included, so the per-minute limit holds even when a model fails. models: the admin's writer model
+    # list, or None for GEN_MODELS.
     last = None
-    for model in GEN_MODELS:
+    for model in (models or GEN_MODELS):
         if gate is not None and not gate.wait(wait_timeout, priority=priority):
             raise ProfileBusy("the profile writer is busy")
         try:

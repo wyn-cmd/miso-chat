@@ -141,6 +141,8 @@ async function openEditor(name) {
   setAgenticView(data.agentic);
   loadVoice(name);
   $("edColourText").classList.remove("invalid");
+  $("edBirthday").value = data.birthday || "";
+  setStarSign(data.star_sign);
   $("edSandbox").closest("label").hidden = !(me && me.is_admin);   // sandboxes are an admin feature
   updateRelationshipPreview();
   showEditor(true);
@@ -243,6 +245,12 @@ function setIconPreview(name, hasIcon) {
   }
 }
 
+// The star sign the saved birthday gives. It is shown after a save, not while the birthday is being typed.
+function setStarSign(sign) {
+  $("edStarSign").textContent = sign ? tr("Star sign: {sign}", { sign: sign }) : "";
+}
+$("edBirthday").addEventListener("input", () => setStarSign(""));
+
 // The colour typed or picked for the character; the face placeholder uses it.
 function editorColour() {
   const t = ($("edColourText").value || "").trim();
@@ -285,6 +293,7 @@ async function saveCharacter(ev) {
     author_note: $("edAuthorNote").value,
     relationship: { trust: relationshipValue("trust"), affection: relationshipValue("affection") },
     colour: typed || $("edColour").value,
+    birthday: $("edBirthday").value.trim(),
     sandbox: $("edSandbox").checked,
     profile: profileFromForm(),
     examples: readExamples(),
@@ -298,6 +307,8 @@ async function saveCharacter(ev) {
     renderExamples(saved.examples);   // the saved list, so half-typed rows do not linger
     $("edOk").textContent = tr("Saved {name}. Chats pick up the change on their next message.", { name: saved.name });
     $("edColourText").value = saved.colour || $("edColourText").value;
+    $("edBirthday").value = saved.birthday || "";
+    setStarSign(saved.star_sign);
     await loadCharacters();
   } catch (err) {
     $("edErr").textContent = err.message;
@@ -1193,11 +1204,19 @@ async function openMyPalace() {
 }
 
 // The automatic-entry controls in the Mind Palace dialog.
+// The number of automatic entries is set only once the automatic entries are switched on.
+function showAutoLimit() {
+  $("palAutoLimitRow").hidden = !$("palAutoOn").checked;
+}
+
 function setAutoFields(auto) {
   $("palAutoOn").checked = !!(auto && auto.enabled);
   $("palAutoEvery").value = auto ? auto.every : 3;
-  $("palAutoLimit").value = auto ? auto.limit : 20;
+  $("palAutoLimit").value = auto ? Math.min(20, Math.max(2, auto.limit)) : 12;
+  showAutoLimit();
 }
+
+$("palAutoOn").addEventListener("change", showAutoLimit);
 
 function readAutoFields() {
   return { enabled: $("palAutoOn").checked, every: Number($("palAutoEvery").value), limit: Number($("palAutoLimit").value) };
@@ -1266,7 +1285,6 @@ $("edPalaceImport").addEventListener("click", () => $("edPalaceFile").click());
 $("edPalaceFile").addEventListener("change", importLorebook);
 $("palImport").addEventListener("click", () => $("palFile").click());
 $("palFile").addEventListener("change", importMyLorebook);
-$("palaceOpen").addEventListener("click", openMyPalace);
 $("palAdd").addEventListener("click", addMyPalaceEntry);
 $("palSave").addEventListener("click", saveMyPalace);
 $("palClose").addEventListener("click", () => $("palaceDlg").close());

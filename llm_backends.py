@@ -13,12 +13,19 @@
 #
 # Thinking is off by default. DeepSeek's chat endpoint is thinking-ON by default, so "off" is sent
 # explicitly as {"thinking": {"type": "disabled"}}.
+import atexit
 import json
+import os
+import queue
+import shutil
+import socket
 import subprocess
+import tempfile
 import threading
 import time
 from types import SimpleNamespace
 import urllib.error
+import urllib.parse
 import urllib.request
 
 DEEPSEEK_BASE_URL = "https://api.deepseek.com"
@@ -27,6 +34,7 @@ CLAUDE_MODELS = ("sonnet", "opus", "haiku")
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 OPENROUTER_LIST_TTL = 900     # seconds a fetched free-model list is reused
 OPENROUTER_LIST_TIMEOUT = 10  # the model list is fetched while a page loads, so it gets a short timeout
+OPENROUTER_DOWN_RETRY = 60    # seconds before an unreachable or spent OpenRouter is checked again for the picker
 TIMEOUT = 180
 PREFIXES = {"deepseek:": "deepseek", "local:": "local", "claude:": "claude", "openrouter:": "openrouter",
             "opencode:": "opencode"}
@@ -147,6 +155,7 @@ class OpenAIStyleClient:
         self.style = style
         self.chats = _OpenAIChats(self)
         self._models = None           # (fetched_at, [ids]) for style 'openrouter'
+        self._down_until = 0          # style 'openrouter': no model list is fetched again before this time
         self._free_lock = threading.Lock()
 
     def headers(self, key=None):
@@ -219,30 +228,38 @@ class OpenAIStyleClient:
             raise BackendError(f"{self.label} is unreachable ({e.__class__.__name__})") from None
 
     # Every OpenRouter text model that costs nothing for both prompt and reply. The list is reused for
-    # OPENROUTER_LIST_TTL seconds, and an older copy is kept when a refresh fails, so the picker survives an outage.
+    # OPENROUTER_LIST_TTL seconds. OpenRouter counts as off when it cannot be reached or when every key is spent
+    # or refused: then the picker lists no OpenRouter models at all, and the check is retried after OPENROUTER_DOWN_RETRY.
+    def _all_keys_parked(self, now):
+        # True when keys are set and every one of them is cooling down after a limit or a refusal.
+        if not self.keys:
+            return False
+        with self._pool_lock:
+            return all(self._cool.get(k, 0) > now for k in self.keys)
+
     def _openrouter_models(self):
         with self._free_lock:
             now = time.time()
             if self._models and now - self._models[0] < OPENROUTER_LIST_TTL:
                 return list(self._models[1])
-            # Prefer a real key when one is configured: OpenRouter's catalogue is public, but a key can expose
-            # models (and pricing) that an anonymous request does not. Fall back to an anonymous request, then
-            # to the last good list, if the key is missing or refused.
+            if now < self._down_until or self._all_keys_parked(now):
+                return []
+            # With keys set, the list is fetched with them: a key can expose models (and pricing) that an anonymous
+            # request does not, and a key that is spent or refused means the chats cannot run either, so nothing is
+            # listed. The anonymous catalogue is used only when no key is configured.
             data = None
-            if self.keys:
-                try:
+            try:
+                if self.keys:
                     with self.open("/models", method="GET", timeout=OPENROUTER_LIST_TIMEOUT) as r:
                         data = json.loads(r.read().decode("utf-8"))
-                except (BackendError, ValueError):
-                    data = None
-            if data is None:
-                try:
+                else:
                     with self.open("/models", method="GET", timeout=OPENROUTER_LIST_TIMEOUT, keyless=True) as r:
                         data = json.loads(r.read().decode("utf-8"))
-                except (BackendError, ValueError):
-                    return list(self._models[1]) if self._models else []
+            except (BackendError, ValueError):
+                data = None
             if not isinstance(data, dict):
-                return list(self._models[1]) if self._models else []
+                self._down_until = now + OPENROUTER_DOWN_RETRY
+                return []
             ids = []
             for m in data.get("data", []):
                 if not isinstance(m, dict) or not m.get("id"):
@@ -596,6 +613,24 @@ def _claude_usage(usage):
 
 # What one cached DeepSeek prompt token counts for against the token budget, against 1 for every other token.
 CACHED_TOKEN_BUDGET_WEIGHT = 0.05
+# What one output token counts for against the token budget. DeepSeek output costs about four times an uncached input
+# token on deepseek-flash and three times on deepseek-v4-pro; every other model's output counts at twice an input token.
+OUTPUT_BUDGET_WEIGHT = 2.0
+
+
+def deepseek_output_weight(model):
+    # Pro is three times, every other DeepSeek model (flash, and the older names that now bill at the flash price) four.
+    return 3.0 if "pro" in str(model or "").lower() else 4.0
+
+
+def budget_tokens(prompt, cached, output, model):
+    # The tokens one call counts against a quota: uncached input at 1, cached input at its weight, output at its weight.
+    # prompt includes the cached part, as the provider reports it. model is the model name the call went to.
+    deepseek = str(model or "").startswith("deepseek:")
+    cached = min(int(cached or 0), int(prompt or 0))
+    cached_weight = CACHED_TOKEN_BUDGET_WEIGHT if deepseek else 1.0
+    output_weight = deepseek_output_weight(model) if deepseek else OUTPUT_BUDGET_WEIGHT
+    return round((int(prompt or 0) - cached) + cached * cached_weight + int(output or 0) * output_weight)
 
 def with_usage(client, sink):
     # A view of client that reports every DeepSeek call to sink(model, figures, seconds), as the call returns.
@@ -664,9 +699,9 @@ class _UsageChat:
             return
         # The token budget counts a cached prompt token at a tenth of a new one. The input, cached and output columns
         # keep the raw counts, so the stats page still shows what was sent.
-        budget_tokens = round((prompt - cached) + cached * CACHED_TOKEN_BUDGET_WEIGHT + output)
+        counted = budget_tokens(prompt, cached, output, self._model)
         self._sink(self._model, {"input_tokens": prompt, "cached_tokens": cached,
-                                 "output_tokens": output, "tokens": budget_tokens}, round(seconds, 3))
+                                 "output_tokens": output, "tokens": counted}, round(seconds, 3))
 
 
 # ---------------------------------------------------------------- Opencode (local CLI, free models)
@@ -683,11 +718,14 @@ class OpencodeClient:
         self._models_at = 0.0
         self._models_lock = threading.Lock()
         self._exhausted = {}   # model -> time it may be tried again
+        self.server = _OpencodeServer(self.exe)   # chat calls go through this; model listing still runs the CLI
 
     def _run_models(self):
         ids = []
         try:
-            proc = subprocess.run([self.exe, "models"], capture_output=True, text=True, timeout=30, errors="replace")
+            with OPENCODE_LOCK:
+                proc = subprocess.run([self.exe, "models"], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                      timeout=30, errors="replace")
             for line in (proc.stdout or "").splitlines():
                 line = line.strip()
                 if line.startswith("opencode/"):
@@ -716,6 +754,13 @@ class OpencodeClient:
             with self._models_lock:
                 self._exhausted[model] = time.time() + self.OPENCODE_EXHAUSTED_TTL
 
+    def next_free_model(self, exclude=()):
+        # The first free model (its id ends in -free) that is not out of quota and not in exclude, or None.
+        for m in self.model_names():
+            if m.endswith("-free") and m not in exclude:
+                return m
+        return None
+
     def probe_models(self):
         # A tiny request against every model. Returns {id: True/False}; failures are marked
         # exhausted so they leave the picker until the cooldown passes.
@@ -723,13 +768,7 @@ class OpencodeClient:
             ids = self._raw_models()
         out = {}
         for mid in ids:
-            ok = False
-            try:
-                proc = subprocess.run([self.exe, "run", "-m", mid, "--format", "json", "ping"],
-                                      capture_output=True, text=True, timeout=60, errors="replace")
-                ok = proc.returncode == 0 and "text" in (proc.stdout or "")
-            except (OSError, subprocess.SubprocessError):
-                ok = False
+            ok = self._probe_ok(mid)
             out[mid] = ok
             if ok:
                 with self._models_lock:
@@ -739,12 +778,338 @@ class OpencodeClient:
         return out
 
 
+    def _probe_ok(self, mid):
+        # True when the model answers with text. The shared server runs the probe while it is up: a CLI `opencode run`
+        # stalls while the server holds opencode's database, so the CLI is used only when the server will not start.
+        try:
+            self.server.ensure()
+        except BackendError:
+            return self._probe_cli(mid)
+        try:
+            with OPENCODE_LOCK:
+                msg = self.server.run("ping", mid, timeout=60)
+        except (OSError, subprocess.SubprocessError, ValueError, OpencodeQuota):
+            return False
+        info = msg.get("info") or {}
+        text = "".join((part.get("text") or "") for part in (msg.get("parts") or []) if part.get("type") == "text")
+        return bool(text.strip()) and not info.get("error")
+
+    def _probe_cli(self, mid):
+        with tempfile.TemporaryDirectory(prefix="miso-opencode-") as work:
+            try:
+                with OPENCODE_LOCK:
+                    proc = subprocess.run([self.exe, "run", "ping", "-m", mid, "--format", "json", "--pure", "--dir", work],
+                                          stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60,
+                                          errors="replace")
+                return proc.returncode == 0 and '"type":"text"' in (proc.stdout or "").replace(" ", "")
+            except (OSError, subprocess.SubprocessError):
+                return False
+
+
 class _OpencodeChats:
     def __init__(self, client):
         self.client = client
 
     def create(self, model=None, history=None, config=None):
         return OpencodeChat(self.client, model, history, config)
+
+
+# The message sent with the attached prompt file. -f takes a list, so the message comes before it on the command line.
+OPENCODE_POINTER = "Follow the instruction in the attached file."
+# opencode keeps one SQLite database for all its runs, and two runs at once fail with "database is locked". So the server
+# runs one opencode call at a time, whatever chat or job asks for it.
+OPENCODE_LOCK = threading.Lock()
+
+
+# Log lines opencode prints at ERROR level when a model has run out of quota. With --print-logs they go to stderr. After
+# such an error the CLI keeps retrying and prints nothing more, so the run is watched and stopped at the first one.
+QUOTA_TAGS = ("usage limit", "quota", "rate limit", "ratelimit", "429", "no credits")
+OPENCODE_POLL = 0.5   # seconds between checks of a running opencode call
+
+
+class OpencodeQuota(Exception):
+    # A model has run out of quota. OpencodeChat.send_message catches it and moves on to another free model.
+    pass
+
+
+def _quota_line(line):
+    low = str(line).lower()
+    return "level=error" in low and any(tag in low for tag in QUOTA_TAGS)
+
+
+def _watch(cmd, timeout):
+    # Runs cmd and reads its stdout and stderr as they arrive. Raises OpencodeQuota at the first quota error on stderr,
+    # and subprocess.TimeoutExpired when the run is longer than timeout. Returns (stdout, stderr, returncode) otherwise.
+    # stdin is closed for the run. With it inherited, opencode can wait on the parent's input and never finish.
+    proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            errors="replace")
+    out, err = [], []
+
+    def reader(stream, sink):
+        for line in iter(stream.readline, ""):
+            sink.append(line)
+
+    readers = [threading.Thread(target=reader, args=(proc.stdout, out), daemon=True),
+               threading.Thread(target=reader, args=(proc.stderr, err), daemon=True)]
+    for t in readers:
+        t.start()
+    deadline = time.time() + timeout
+    try:
+        while proc.poll() is None:
+            if any(_quota_line(line) for line in list(err)):
+                raise OpencodeQuota()
+            if time.time() > deadline:
+                raise subprocess.TimeoutExpired(cmd, timeout)
+            time.sleep(OPENCODE_POLL)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        for t in readers:
+            t.join(5)
+    return "".join(out), "".join(err), proc.returncode
+
+
+class _OpencodeServer:
+    # One `opencode serve` process, started on first use and shared by every opencode call. Each call is a short session on
+    # its local HTTP API, so the CLI's start-up cost is paid once rather than on every reply. If the process dies it is
+    # started again on the next call. If it will not start, OpencodeChat runs the CLI for that call instead.
+    START_TIMEOUT = 30
+    STOP_TIMEOUT = 10
+
+    def __init__(self, exe):
+        self.exe = exe
+        self.proc = None
+        self.base = ""
+        self.work = ""
+        self.quota_hits = 0   # quota error lines the server has logged; a running call compares it with its own start
+        self._lock = threading.Lock()
+        self._subs = {}                   # session id -> queue that receives that session's events
+        self._listening = threading.Event()
+        self._gen = 0                     # bumps on each start, so an old event reader never feeds a new call
+        # Requests go to 127.0.0.1 only, so any HTTP proxy set in the environment is skipped.
+        self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        atexit.register(self.stop)
+
+    def _free_port(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("127.0.0.1", 0))
+            return s.getsockname()[1]
+
+    def _read_stderr(self, stream):
+        # The server logs to stderr. A quota error there is counted, and a running call sees the change and stops.
+        for line in iter(stream.readline, ""):
+            if _quota_line(line):
+                self.quota_hits += 1
+
+    def _call(self, method, path, body=None, timeout=300):
+        # One request to the server. Every call names the empty folder as its directory, as the CLI runs did.
+        query = urllib.parse.urlencode({"directory": self.work})
+        url = f"{self.base}{path}{'&' if '?' in path else '?'}{query}"
+        data = None
+        headers = {"accept": "application/json"}
+        if body is not None:
+            data = json.dumps(body).encode("utf-8")
+            headers["content-type"] = "application/json"
+        req = urllib.request.Request(url, data=data, method=method, headers=headers)
+        with self._opener.open(req, timeout=timeout) as resp:
+            raw = resp.read()
+        return json.loads(raw) if raw.strip() else None
+
+    def _start(self):
+        self.stop()
+        self.work = tempfile.mkdtemp(prefix="miso-opencode-srv-")
+        port = self._free_port()
+        cmd = [self.exe, "serve", "--pure", "--print-logs", "--hostname", "127.0.0.1", "--port", str(port)]
+        try:
+            self.proc = subprocess.Popen(cmd, cwd=self.work, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                         stderr=subprocess.PIPE, text=True, errors="replace")
+        except (OSError, subprocess.SubprocessError) as err:
+            self.stop()
+            raise BackendError(f"opencode server could not start ({err.__class__.__name__})") from None
+        threading.Thread(target=self._read_stderr, args=(self.proc.stderr,), daemon=True).start()
+        self.base = f"http://127.0.0.1:{port}"
+        deadline = time.time() + self.START_TIMEOUT
+        while time.time() < deadline and self.proc.poll() is None:
+            try:
+                self._call("GET", "/global/health", timeout=2)
+            except OSError:   # not listening yet
+                time.sleep(0.2)
+                continue
+            self._watch_events()
+            return
+        self.stop()
+        raise BackendError("opencode server did not answer")
+
+    def _watch_events(self):
+        # Opens the server's event stream for as long as this server runs. Streamed replies need it; if it cannot connect,
+        # replies still arrive whole from the final message.
+        self._gen += 1
+        self._listening.clear()
+        threading.Thread(target=self._read_events, args=(self._gen, self.base, self.work), daemon=True).start()
+        self._listening.wait(10)
+
+    def _read_events(self, gen, base, work):
+        query = urllib.parse.urlencode({"directory": work})
+        req = urllib.request.Request(f"{base}/event?{query}", headers={"accept": "text/event-stream"})
+        try:
+            with self._opener.open(req, timeout=None) as resp:
+                for raw in resp:
+                    line = raw.decode("utf-8", "replace").strip()
+                    if not line.startswith("data:"):
+                        continue
+                    try:
+                        ev = json.loads(line[5:])
+                    except ValueError:
+                        continue
+                    if ev.get("type") == "server.connected":
+                        self._listening.set()
+                        continue
+                    sid = (ev.get("properties") or {}).get("sessionID")
+                    box = self._subs.get(sid) if sid else None
+                    if box is not None and gen == self._gen:
+                        box.put(("event", ev))
+        except (OSError, ValueError):
+            pass
+        finally:
+            if gen == self._gen:
+                self._listening.clear()
+
+    def ensure(self):
+        # Starts the server if it is not running. Raises BackendError if it cannot be started.
+        with self._lock:
+            if self.proc is None or self.proc.poll() is not None:
+                self._start()
+
+    def stop(self):
+        proc, self.proc = self.proc, None
+        if proc is not None and proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(self.STOP_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        if self.work:
+            shutil.rmtree(self.work, ignore_errors=True)
+            self.work = ""
+
+    def _abort(self, sid):
+        try:
+            self._call("POST", f"/session/{sid}/abort", timeout=10)
+        except OSError:
+            pass
+
+    def run(self, prompt, model, timeout=300):
+        # Sends prompt as one message in a new session and returns the assistant message as a dict (info and parts). The
+        # session is deleted afterwards, so each call starts from the prompt alone, as the CLI run did. Raises OpencodeQuota
+        # when the server logs a quota error during the call, and subprocess.TimeoutExpired past timeout.
+        self.ensure()
+        provider, _, model_id = model.partition("/")
+        before = self.quota_hits
+        sid = self._call("POST", "/session", {"title": "miso"}, timeout=30)["id"]
+        try:
+            box = {}
+
+            def send():
+                try:
+                    box["msg"] = self._call("POST", f"/session/{sid}/message", {
+                        "model": {"providerID": provider, "modelID": model_id},
+                        "parts": [{"type": "text", "text": prompt}],
+                    }, timeout=timeout)
+                except BaseException as err:
+                    box["err"] = err
+
+            worker = threading.Thread(target=send, daemon=True)
+            worker.start()
+            deadline = time.time() + timeout
+            while worker.is_alive():
+                if self.quota_hits != before:
+                    self._abort(sid)
+                    raise OpencodeQuota()
+                if time.time() > deadline:
+                    self._abort(sid)
+                    raise subprocess.TimeoutExpired(model, timeout)
+                worker.join(OPENCODE_POLL)
+            if "err" in box:
+                raise box["err"]
+            return box["msg"] or {}
+        finally:
+            try:
+                self._call("DELETE", f"/session/{sid}", timeout=10)
+            except OSError:
+                pass
+
+    def stream(self, prompt, model, timeout=300):
+        # Like run, but yields ("delta", text) for each piece of text as opencode writes it, then ("answer", message) once.
+        # Raises OpencodeQuota at a quota error in the server log, and subprocess.TimeoutExpired past timeout.
+        self.ensure()
+        provider, _, model_id = model.partition("/")
+        before = self.quota_hits
+        sid = self._call("POST", "/session", {"title": "miso"}, timeout=30)["id"]
+        events = queue.Queue()
+        self._subs[sid] = events
+        text_parts, pending = set(), {}
+        try:
+            def send():
+                try:
+                    events.put(("answer", self._call("POST", f"/session/{sid}/message", {
+                        "model": {"providerID": provider, "modelID": model_id},
+                        "parts": [{"type": "text", "text": prompt}],
+                    }, timeout=timeout)))
+                except BaseException as err:
+                    events.put(("failed", err))
+
+            threading.Thread(target=send, daemon=True).start()
+            deadline = time.time() + timeout
+            while True:
+                if self.quota_hits != before:
+                    self._abort(sid)
+                    raise OpencodeQuota()
+                if time.time() > deadline:
+                    self._abort(sid)
+                    raise subprocess.TimeoutExpired(model, timeout)
+                try:
+                    kind, value = events.get(timeout=OPENCODE_POLL)
+                except queue.Empty:
+                    continue
+                if kind == "event":
+                    for piece in _text_pieces(value, sid, text_parts, pending):
+                        yield ("delta", piece)
+                elif kind == "answer":
+                    yield ("answer", value or {})
+                    return
+                else:
+                    raise value
+        finally:
+            self._subs.pop(sid, None)
+            try:
+                self._call("DELETE", f"/session/{sid}", timeout=10)
+            except OSError:
+                pass
+
+
+def _text_pieces(ev, sid, text_parts, pending):
+    # The text an event adds to one session's reply. Only text parts count: reasoning parts are left out. A delta can arrive
+    # before its part is known to be text, so it waits in pending until the part's update says what it is.
+    props = ev.get("properties") or {}
+    if props.get("sessionID") != sid:
+        return []
+    kind = ev.get("type")
+    if kind == "message.part.updated":
+        part = props.get("part") or {}
+        pid = part.get("id")
+        if pid and part.get("type") == "text":
+            text_parts.add(pid)
+            return pending.pop(pid, [])
+        return []
+    if kind == "message.part.delta" and props.get("field") == "text":
+        pid, piece = props.get("partID"), props.get("delta") or ""
+        if pid in text_parts:
+            return [piece] if piece else []
+        if pid:
+            pending.setdefault(pid, []).append(piece)
+    return []
 
 
 class OpencodeChat:
@@ -764,34 +1129,150 @@ class OpencodeChat:
         return "\n\n".join(parts)
 
     def send_message(self, text):
+        # When this model runs out of quota it leaves the picker, and the same prompt goes to the next free model. The chat
+        # stays on the model that answers. When no free model is left the call fails, and the caller moves to its next
+        # model (the Gemini chain, for background work and for a chat whose list holds Gemini).
+        tried = []
+        while True:
+            try:
+                return self._send_once(text)
+            except OpencodeQuota:
+                self.client.mark_exhausted(self.model)
+                tried.append(self.model)
+                nxt = self.client.next_free_model(exclude=tried)
+                if not nxt:
+                    raise BackendError("every free opencode model has run out of quota") from None
+                self.model = nxt
+
+    def _send_once(self, text):
         prompt = self._prompt(text)
         try:
-            proc = subprocess.run([self.client.exe, "run", "-m", self.model, "--format", "json", prompt],
-                                  capture_output=True, text=True, timeout=300, errors="replace")
-        except (OSError, subprocess.SubprocessError) as err:
+            self.client.server.ensure()
+        except BackendError:
+            # The server would not start, so this call runs the CLI as before.
+            answer = self._send_cli(prompt)
+        else:
+            answer = self._send_server(prompt)
+        self.history += [{"role": "user", "content": text}, {"role": "assistant", "content": answer}]
+        return SimpleNamespace(text=answer or None, thought="", usage_metadata=None)
+
+    def _send_server(self, prompt):
+        # One call over the shared opencode server. Returns the answer text (empty when the model sent nothing).
+        try:
+            with OPENCODE_LOCK:
+                msg = self.client.server.run(prompt, self.model)
+        except OpencodeQuota:
+            raise
+        except (OSError, subprocess.SubprocessError, ValueError) as err:
             raise BackendError(f"opencode is unreachable ({err.__class__.__name__})") from None
+        return self._answer(msg)
+
+    def _answer(self, msg):
+        # The answer text of an assistant message from the server. Raises OpencodeQuota or BackendError when the model failed.
+        msg = msg or {}
+        info = msg.get("info") or {}
+        answer = "".join((part.get("text") or "") for part in (msg.get("parts") or []) if part.get("type") == "text")
+        failure = info.get("error")
+        if not answer and failure:
+            # The model failed and the server returned the reason with the message.
+            data = failure.get("data") or {}
+            reason = str(data.get("message") or failure.get("name") or "error")
+            low = reason.lower()
+            if any(tag in low for tag in QUOTA_TAGS):
+                raise OpencodeQuota()
+            if any(tag in low for tag in ("exceeded", "unavailable", "capacity")):
+                self.client.mark_exhausted(self.model)
+            raise BackendError(f"opencode failed: {reason}")
+        return answer
+
+    def _switch_model(self, tried):
+        # Takes the model out of the picker after a quota error and picks the next free one. Raises when none is left.
+        self.client.mark_exhausted(self.model)
+        tried.append(self.model)
+        nxt = self.client.next_free_model(exclude=tried)
+        if not nxt:
+            raise BackendError("every free opencode model has run out of quota") from None
+        self.model = nxt
+
+    def _send_cli(self, prompt):
+        # The fallback: one `opencode run` per call. The prompt goes in an attached file, not on the command line: Windows caps a command line at about 32,000
+        # characters, and a long chat is far longer. The message is only a pointer to the file. The run uses an empty
+        # folder of its own, and --pure keeps external plugins out.
+        with tempfile.TemporaryDirectory(prefix="miso-opencode-") as work:
+            path = os.path.join(work, "prompt.txt")
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
+                f.write(prompt)
+            cmd = [self.client.exe, "run", OPENCODE_POINTER, "-m", self.model, "--format", "json", "--print-logs",
+                   "--pure", "--dir", work, "-f", path]
+            try:
+                with OPENCODE_LOCK:
+                    stdout, stderr, code = _watch(cmd, 300)
+            except OpencodeQuota:
+                raise
+            except (OSError, subprocess.SubprocessError) as err:
+                raise BackendError(f"opencode is unreachable ({err.__class__.__name__})") from None
         answer = ""
-        for line in (proc.stdout or "").splitlines():
+        errors = []
+        for line in stdout.splitlines():
             try:
                 ev = json.loads(line)
             except ValueError:
                 continue
             if ev.get("type") == "text":
                 answer += (ev.get("part") or {}).get("text") or ""
-        if not answer and proc.returncode != 0:
-            detail = ((proc.stderr or "") + "\n" + (proc.stdout or "")).lower()
-            # A quota or rate-limit failure removes this model from the picker until it refreshes.
-            if any(tag in detail for tag in ("quota", "rate limit", "ratelimit", "429", "exceeded",
+            elif ev.get("type") == "error":
+                # The CLI reports a failed model as an error event on stdout, with the reason in error.data.message.
+                err = ev.get("error") or {}
+                errors.append(str((err.get("data") or {}).get("message") or err.get("name") or "error"))
+        if not answer and (code != 0 or errors):
+            if any(_quota_line(line) for line in stderr.splitlines()):
+                raise OpencodeQuota()
+            detail = (stderr + "\n" + stdout).lower()
+            if any(tag in detail for tag in ("quota", "usage limit", "rate limit", "ratelimit", "429", "exceeded",
                                              "no credits", "unavailable", "capacity")):
                 self.client.mark_exhausted(self.model)
-            raise BackendError(f"opencode exited with code {proc.returncode}: {(proc.stderr or '')[-200:]}")
-        self.history += [{"role": "user", "content": text}, {"role": "assistant", "content": answer}]
-        return SimpleNamespace(text=answer or None, thought="", usage_metadata=None)
+            reason = errors[0] if errors else stderr.strip()[-200:]
+            raise BackendError(f"opencode exited with code {code}: {reason}")
+        return answer
 
     def send_message_stream(self, text):
-        resp = self.send_message(text)
-        if resp.text:
-            yield SimpleNamespace(text=resp.text, thought=None, usage_metadata=None)
+        # The reply is yielded piece by piece as opencode writes it. A quota error moves the chat to another free model, as in
+        # send_message, but only before any text has been shown: text already on screen cannot be taken back, so after that
+        # the reply fails. When the server will not start, the call goes through send_message and the reply comes whole.
+        try:
+            self.client.server.ensure()
+        except BackendError:
+            resp = self.send_message(text)
+            if resp.text:
+                yield SimpleNamespace(text=resp.text, thought=None, usage_metadata=None)
+            yield SimpleNamespace(text=None, thought=None, usage_metadata=None)
+            return
+        prompt = self._prompt(text)
+        tried = []
+        while True:
+            shown, answer = [], None
+            try:
+                with OPENCODE_LOCK:
+                    for kind, value in self.client.server.stream(prompt, self.model):
+                        if kind == "delta":
+                            if value:
+                                shown.append(value)
+                                yield SimpleNamespace(text=value, thought=None, usage_metadata=None)
+                        else:
+                            answer = value
+                final = self._answer(answer)
+                break
+            except OpencodeQuota:
+                if shown:
+                    raise BackendError("opencode ran out of quota part way through a reply") from None
+                self._switch_model(tried)
+            except (OSError, subprocess.SubprocessError, ValueError) as err:
+                raise BackendError(f"opencode is unreachable ({err.__class__.__name__})") from None
+        # The final message is the record. Any of it the stream did not send is yielded now.
+        streamed = "".join(shown)
+        if final.startswith(streamed) and len(final) > len(streamed):
+            yield SimpleNamespace(text=final[len(streamed):], thought=None, usage_metadata=None)
+        self.history += [{"role": "user", "content": text}, {"role": "assistant", "content": final}]
         yield SimpleNamespace(text=None, thought=None, usage_metadata=None)
 
 

@@ -12,6 +12,8 @@
 import json
 import re
 
+from web import zodiac
+
 LEVELS = ("stranger", "acquaintance", "friend", "partner", "married")
 START_AFFECTION = 5.0
 START_TRUST = 5.0
@@ -199,6 +201,10 @@ EVENTS = {
                              r"\bi'?ll stay in touch\b"],
                     "affection": 0, "trust": 1, "bonding": True,
                     "says": "the user showed consistency toward you"},
+    # A birthday mentioned to the character: a large affection gain, a small trust gain. Counted only when the card
+    # has a birthday (apply's birthday flag), so it never fires for a character without one.
+    "birthday": {"keys": zodiac.BIRTHDAY_MENTION, "affection": 6, "trust": 2, "bonding": True,
+                 "says": "the user mentioned your birthday"},
     "insult": {"keys": [r"\bshut up\b", r"\bidiot\b", r"\bstupid\b", r"\bi hate you\b", r"\buseless\b",
                         r"\bworthless\b"],
                "affection": -4, "trust": 0, "bonding": False,
@@ -289,24 +295,68 @@ NEGATIONS = {"not", "never", "nothing", "nobody", "without", "dont", "didnt", "d
              "isnt", "arent", "wasnt", "werent"}
 NEGATION_WINDOW = 3
 
-# True when one of the patterns matches the text and no negation sits just before the match.
-def _hit(text, patterns):
+# Words that show a sentence is said to the character: "you", "we", "let's", "sorry", "thanks". A keyword in such a
+# sentence counts in full. A keyword in a sentence with none of them ("I got a gift for my sister") counts at
+# PLAIN_WEIGHT, and the events in NEEDS_ADDRESS do not count at all, so "stupid rain" is not an insult to the character.
+ADDRESS = re.compile(r"\b(you|your|yours|yourself|u|ya|we|us|our|together|let'?s|sorry|thanks?|apologi[sz]e)\b", re.I)
+PLAIN_WEIGHT = 0.5
+NEEDS_ADDRESS = {"insult", "dismissive"}
+# A birthday wish counts in full wherever it sits: "Happy birthday!" needs no "you" to be a wish.
+FULL_WEIGHT = {"birthday"}
+
+# Markers that show an unkind-sounding message is teasing: laughter, "just kidding", a wink or a playful face, or a
+# stage action such as *grins*. When one sits anywhere in the message, the insult and brush-off events do not count, so
+# "you idiot, haha" or "shut up lol" leave the scores alone. The message is checked as a whole, because the marker
+# often comes in the next sentence.
+PLAYFUL = re.compile(
+    r"(?<!\w)(h[ae]+h[ae]+h*|lo+l|lmao|lmfao|rofl|jk|just kidding|kidding|xd|banter|playfully|playful|cheek(y|ily)"
+    r"|tease[sd]?|teasing|smirk(s|ed|ing)?|grin(s|ned|ning)?|wink(s|ed|ing)?|giggl(e|es|ed|ing)|chuckl(e|es|ed|ing)"
+    r"|snicker(s|ed|ing)?|snort(s|ed|ing)?|laugh(s|ed|ing)?|pout(s|ed|ing)?|nudg(e|es|ed|ing)|tongue"
+    r"|rolls? (her |his |their |my |your )?eyes|eye[- ]roll(s|ed|ing)?)(?!\w)"
+    r"|(?<!\w)[:;]-?[)pPdD](?!\w)|<3|[\U0001F602\U0001F923\U0001F61C\U0001F61D\U0001F609\U0001F60F\U0001F92D\U0001F970]"
+    r"|\*[^*]{0,30}\b(laugh|laughs|grin|grins|smirk|smirks|wink|winks|tease|teases|giggle|giggles|chuckle|chuckles)\b[^*]{0,20}\*",
+    re.I)
+
+# Each keyword match in the text, skipping any negated one. The weight is 1.0 when the sentence is addressed to the
+# character, PLAIN_WEIGHT when it is not, and 0.0 when no match stands. The sentence is the text between the nearest
+# sentence breaks around the match.
+def _weight(text, patterns, needs_address=False):
+    best = 0.0
+    # Teasing makes an unkind-sounding line banter, so the unkind events do not count at all.
+    if needs_address and PLAYFUL.search(text):
+        return 0.0
     for p in patterns:
         for m in p.finditer(text):
             clause = re.split(r"[.!?;\n]", text[:m.start()])[-1]
             before = [w.replace("'", "").lower() for w in re.findall(r"[\w']+", clause)][-NEGATION_WINDOW:]
-            if not NEGATIONS.intersection(before):
-                return True
-    return False
+            if NEGATIONS.intersection(before):
+                continue
+            sentence = re.split(r"[.!?;\n]", text[m.start():])[0]
+            full = clause + text[m.start():m.start() + len(sentence)]
+            if ADDRESS.search(full):
+                return 1.0
+            if not needs_address:
+                best = max(best, PLAIN_WEIGHT)
+    return best
+
+
+# Event name -> weight (1.0 addressed, PLAIN_WEIGHT not), for the events found in the message. The proposal is kept
+# as a name only, under its own key, and is always full weight.
+def detect_weights(text):
+    text = text or ""
+    found = {}
+    for name in EVENTS:
+        w = _weight(text, COMPILED[name], name in NEEDS_ADDRESS)
+        if w > 0:
+            found[name] = 1.0 if name in FULL_WEIGHT else w
+    if _weight(text, COMPILED_PROPOSAL) > 0:
+        found["proposal"] = 1.0
+    return found
 
 
 # The event names whose keywords appear in the message, in the table's order. The proposal is listed last.
 def detect(text):
-    text = text or ""
-    found = [name for name in EVENTS if _hit(text, COMPILED[name])]
-    if _hit(text, COMPILED_PROPOSAL):
-        found.append("proposal")
-    return found
+    return list(detect_weights(text).keys())
 
 
 def _clamp(value, low, high):
@@ -346,44 +396,61 @@ def _move(values, multiplier):
 # share of their change, so a warm reply moves the scores a little and a cold one a little.
 CHAR_SCALE = 0.5
 
-# How the character should act at each level. Added to the prompt after the tone line.
-LEVEL_BEHAVIOUR = {
-    "stranger": "Keep some distance: do not volunteer personal details.",
-    "acquaintance": "Be polite and open a little: answer personal questions, but keep some things to yourself.",
-    "friend": "Be warm and easy: tease gently, remember what the user has told you, and offer to do things together.",
-    "partner": "Be affectionate and open: say how you feel, reach for the user, and let them see your softer side.",
-    "married": "Be devoted and familiar, with the ease of a long bond. Let your affection show in small everyday gestures.",
+# How the character should act at each level, in the notes with each message (describe_level). One short sentence each.
+LEVEL_NOTE = {
+    "stranger": "Polite and guarded; share no personal details.",
+    "acquaintance": "Friendly but reserved; answer personal questions, keep some things back.",
+    "friend": "Warm and easy; tease gently, remember what they told you, offer to do things together.",
+    "partner": "Affectionate and open; say how you feel and reach for them.",
+    "married": "Devoted and familiar; show it in small everyday gestures.",
 }
 
 
-def apply(state, text, affection_multiplier=1.0, trust_multiplier=1.0, char_text=None):
+def apply(state, text, affection_multiplier=1.0, trust_multiplier=1.0, char_text=None, birthday=False, decided=None):
+    # birthday says whether the character's card has a birthday. Without one, a birthday mention is ignored.
+    # decided is {"affection": points, "trust": points} from the decision model (web/decision.py). When it gives both,
+    # it replaces the keyword events for this exchange; the caps, decay and levels below still apply. Otherwise the
+    # keyword rules decide as before.
     s = dict(state)
     s["last_fired"] = dict(state["last_fired"])
     s["exchanges"] += 1
     n = s["exchanges"]
-    found = detect(text)
-    took = []   # the user's events whose change counts this exchange, after the cooldown
-    for name in found:
-        if name == "proposal":
-            continue
+    found = detect_weights(text)
+    found_names = [name for name in found if name != "proposal" and (name != "birthday" or birthday)]
+    decided_ok = bool(decided) and decided.get("affection") is not None and decided.get("trust") is not None
+    if decided_ok:
+        found_names = []
+    took = []       # the user's events whose change counts this exchange, after the cooldown
+    took_w = {}     # their weights: a plain (not addressed) keyword counts for less
+    for name in found_names:
         if n - s["last_fired"].get(name, -COOLDOWN) < COOLDOWN:
             continue
         s["last_fired"][name] = n
         took.append(name)
+        took_w[name] = found[name]
     # The character's reply: its own cooldown per event, so its warmth and its coldness both count at CHAR_SCALE.
     char_took = []
-    if char_text:
-        for name in detect(char_text):
-            if name == "proposal":
+    char_w = {}
+    if char_text and not decided_ok:
+        char_found = detect_weights(char_text)
+        for name in char_found:
+            # The character's own reply does not count as a birthday mention, and neither does a proposal.
+            if name in ("proposal", "birthday"):
                 continue
             key = "char:" + name
             if n - s["last_fired"].get(key, -COOLDOWN) < COOLDOWN:
                 continue
             s["last_fired"][key] = n
             char_took.append(name)
+            char_w[name] = char_found[name]
     # One sum for both sides, so MAX_TURN caps the whole exchange.
-    aff_values = [EVENTS[e]["affection"] for e in took] + [EVENTS[e]["affection"] * CHAR_SCALE for e in char_took]
-    tru_values = [EVENTS[e]["trust"] for e in took] + [EVENTS[e]["trust"] * CHAR_SCALE for e in char_took]
+    aff_values = ([EVENTS[e]["affection"] * took_w[e] for e in took]
+                  + [EVENTS[e]["affection"] * CHAR_SCALE * char_w[e] for e in char_took])
+    tru_values = ([EVENTS[e]["trust"] * took_w[e] for e in took]
+                  + [EVENTS[e]["trust"] * CHAR_SCALE * char_w[e] for e in char_took])
+    if decided_ok:
+        aff_values = [float(decided["affection"])]
+        tru_values = [float(decided["trust"])]
     affection = _move(aff_values, max(0.0, affection_multiplier))
     trust = _move(tru_values, max(0.0, trust_multiplier))
     s["affection"] = _clamp(s["affection"] + affection, 0.0, 100.0)
@@ -392,6 +459,9 @@ def apply(state, text, affection_multiplier=1.0, trust_multiplier=1.0, char_text
     # Reciprocity: a running balance of what the user gives versus takes. Positive events add, negative ones subtract.
     user_positive = any(EVENTS[e]["affection"] > 0 or EVENTS[e]["trust"] > 0 for e in took)
     user_negative = any(e in NEGATIVE_EVENTS or EVENTS[e]["affection"] < 0 or EVENTS[e]["trust"] < 0 for e in took)
+    if decided_ok:
+        user_positive = decided["affection"] > 0 or decided["trust"] > 0
+        user_negative = decided["affection"] < 0 or decided["trust"] < 0
     if user_positive and not user_negative:
         s["reciprocity"] = _clamp(s.get("reciprocity", 0.0) + 0.5, -10.0, 10.0)
     elif user_negative:
@@ -478,11 +548,18 @@ def apply(state, text, affection_multiplier=1.0, trust_multiplier=1.0, char_text
                "ritual_bonus": ritual_bonus, "consistency_bonus": consistency_bonus}
 
 
-# The part of the relationship that changes only with the level or with a threshold (affection high, trust low). It
-# goes in the system prompt, so the cached part of the prompt keeps it from turn to turn.
-def describe_stable(state):
-    lines = ["--- Your relationship with the user (act on it; do not discuss it) ---",
-             f"Level: {state['level']}.", TONE[state["level"]], LEVEL_BEHAVIOUR[state["level"]]]
+# The relationship level and how to act at it. It goes with the newest message, after the history, so a level change
+# does not rewrite the cached system prompt or the history before it.
+def describe_level(state):
+    # One line, so the level costs few tokens in the notes sent with every message.
+    return f"[Relationship: {state['level']}. {LEVEL_NOTE[state['level']]} Do not discuss it.]"
+
+
+# The parts of the relationship that move during ordinary talk: the affection and trust thresholds, the reciprocity and
+# the streak, the rituals and the things the user enjoys. They go with the newest message, after the history, so a
+# change to them does not rewrite the cached prompt.
+def describe_flags(state):
+    lines = []
     if state["affection"] >= 70:
         lines.append("Your affection is high; let it show in what you do, not only in what you say.")
     if state["trust"] < 25 and state["level"] != "stranger":
@@ -499,6 +576,20 @@ def describe_stable(state):
     if state.get("preferences"):
         lines.append("Things the user enjoys: " + ", ".join(state["preferences"][:6]) + ".")
     return "\n".join(lines)
+
+
+# What goes with the newest message for the relationship: the level, the flags that stand now, then what changed this turn.
+# The level changes only when the scores cross a mark, and the rest changes during ordinary talk, so all of it goes after
+# the history, where a change costs nothing cached. Empty when the relationship is off.
+def describe_notes(state, result):
+    parts = [describe_level(state)]
+    flags = describe_flags(state)
+    if flags:
+        parts.append("[Your relationship right now]\n" + flags)
+    changes = describe_changes(state, result)
+    if changes:
+        parts.append(changes)
+    return "\n".join(parts)
 
 
 # What changed this turn: the events that counted and any decay. Sent with the user's message only when something changed,

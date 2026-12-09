@@ -169,6 +169,9 @@ async function loadSettings() {
   $("s_offscreen_daily_cap").value = s.offscreen_daily_cap;
   $("s_dream_every_days").value = s.dream_every_days;
   $("s_budget_webhook_url").value = s.budget_webhook_url || "";
+  $("s_decision_model").value = s.decision_model || "";
+  $("s_writer_model").value = s.writer_model || "";
+  loadDecisionStatus();
 }
 
 $("createForm").addEventListener("submit", async (ev) => {
@@ -219,6 +222,8 @@ $("settingsForm").addEventListener("submit", async (ev) => {
       offscreen_daily_cap: parseInt($("s_offscreen_daily_cap").value, 10),
       dream_every_days: parseInt($("s_dream_every_days").value, 10),
       budget_webhook_url: $("s_budget_webhook_url").value.trim(),
+      decision_model: $("s_decision_model").value.trim(),
+      writer_model: $("s_writer_model").value.trim(),
     });
     $("settingsMsg").textContent = window.tr("Saved.");
     await loadUsers();
@@ -253,36 +258,22 @@ async function loadTiers() {
     cap.dataset.field = "monthly_tokens";
     capCell.appendChild(cap);
     tr.appendChild(capCell);
-    // daily and weekly limits as a percent of the monthly cap; the token amount each gives is shown beside it
-    const shareInputs = {};
-    const shareAmounts = {};
-    const refreshShares = () => {
-      for (const field of ["daily_pct", "weekly_pct"]) {
-        const pct = parseInt(shareInputs[field].value, 10);
-        const monthly = parseInt(cap.value, 10);
-        shareAmounts[field].textContent = Number.isFinite(pct) && Number.isFinite(monthly)
-          ? window.tr("= {n} tokens", { n: Math.floor((monthly * pct) / 100).toLocaleString() }) : "";
-      }
-    };
-    cap.addEventListener("input", refreshShares);
-    for (const [field, label] of [["daily_pct", "Daily"], ["weekly_pct", "Weekly"]]) {
-      const shareCell = el("td");
+    // The daily and weekly limits are token amounts. Each is empty when the tier uses its percent of the monthly cap instead.
+    const limitCell = (field, title, pctField, pctDefault) => {
+      const td = el("td");
       const input = el("input");
       input.type = "number";
       input.min = "1";
-      input.max = "100";
       input.step = "1";
-      input.value = String(cfg[field]);
       input.className = "cap";
       input.dataset.field = field;
-      input.title = window.tr("{label} limit, as a percent of the monthly cap", { label: window.tr(label) });
-      input.addEventListener("input", refreshShares);
-      shareInputs[field] = input;
-      shareAmounts[field] = el("span", "", "muted");
-      shareCell.append(input, " % ", shareAmounts[field]);
-      tr.appendChild(shareCell);
-    }
-    refreshShares();
+      input.title = window.tr(title);
+      input.value = String(cfg[field] != null ? cfg[field] : Math.floor((cfg.monthly_tokens * (cfg[pctField] || pctDefault)) / 100));
+      td.appendChild(input);
+      return td;
+    };
+    tr.appendChild(limitCell("daily_tokens", "Daily limit, in tokens", "daily_pct", 10));
+    tr.appendChild(limitCell("weekly_tokens", "Weekly limit, in tokens", "weekly_pct", 20));
     const provCell = el("td");
     for (const p of data.providers) {
       const label = el("label", "");
@@ -324,14 +315,20 @@ async function loadTiers() {
   }
 }
 
+// A token limit read from its row: a whole number, or null when the field is empty.
+function tokenField(tr, field) {
+  const n = parseInt(tr.querySelector("[data-field=" + field + "]").value, 10);
+  return Number.isFinite(n) ? n : null;
+}
+
 async function saveTier(tr) {
   const t = tr.dataset.tier;
   const msg = $("tiersMsg");
   msg.textContent = "";
   const cfg = {
     monthly_tokens: parseInt(tr.querySelector("[data-field=monthly_tokens]").value, 10),
-    daily_pct: parseInt(tr.querySelector("[data-field=daily_pct]").value, 10),
-    weekly_pct: parseInt(tr.querySelector("[data-field=weekly_pct]").value, 10),
+    daily_tokens: tokenField(tr, "daily_tokens"),
+    weekly_tokens: tokenField(tr, "weekly_tokens"),
     providers: [...tr.querySelectorAll("[data-field=providers]")].filter((b) => b.checked).map((b) => b.value),
     blocked_models: [...tr.querySelectorAll("[data-field=blocked_models]")].filter((b) => b.checked).map((b) => b.value),
   };
@@ -557,3 +554,55 @@ $("gameImportForm").addEventListener("submit", async (ev) => {
     $("gameImportMsg").textContent = err.message;
   }
 });
+
+// ---- Decision model: status, and the performance test ----
+async function loadDecisionStatus() {
+  try {
+    const s = await api("GET", "/api/admin/decision/status");
+    let line = "The decision model is off: the keyword rules and each chat's own emotion instruction decide.";
+    if (s.model && s.down) {
+      line = "Decision model " + s.model + " is down since " + s.since + ", so chats use the keyword rules. It is tried again in "
+        + s.retry_in + " seconds. Last error: " + s.last_error;
+    } else if (s.model) {
+      line = "Decision model " + s.model + " is working.";
+    }
+    $("decisionStatus").textContent = line;
+  } catch (err) {
+    $("decisionStatus").textContent = "";
+  }
+}
+
+async function runDecisionTest() {
+  const btn = $("decisionTestBtn");
+  const out = $("decisionTestResult");
+  btn.disabled = true;
+  out.textContent = "Running the test. It makes one call per case, so it can take a minute or more.";
+  try {
+    const r = await api("POST", "/api/admin/decision/test", { model: $("s_decision_model").value.trim() });
+    out.textContent = "";
+    out.appendChild(el("p", r.model + ": " + r.count + " cases. Average " + r.average_seconds + " seconds, slowest "
+      + r.slowest_seconds + " seconds. Answers that parsed: " + r.parsed + " of " + r.count + ". Matched the expected answer: "
+      + r.correct + " of " + r.count + " (" + r.accuracy_percent + "%). Each prompt is about " + r.prompt_chars + " characters."));
+    const table = el("table");
+    const head = el("tr");
+    for (const h of ["Case", "Kind", "Seconds", "Parsed", "Matched", "Answer or error"]) head.appendChild(el("th", h));
+    table.appendChild(head);
+    for (const c of r.cases) {
+      const row = el("tr");
+      row.appendChild(el("td", c.name));
+      row.appendChild(el("td", c.kind));
+      row.appendChild(el("td", c.seconds));
+      row.appendChild(el("td", c.parsed ? "yes" : "no"));
+      row.appendChild(el("td", c.correct ? "yes" : "no"));
+      row.appendChild(el("td", c.error ? c.error : c.answer));
+      table.appendChild(row);
+    }
+    out.appendChild(table);
+  } catch (err) {
+    out.textContent = err && err.message ? err.message : String(err);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+$("decisionTestBtn").addEventListener("click", runDecisionTest);

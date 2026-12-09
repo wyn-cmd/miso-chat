@@ -1,3 +1,72 @@
+Miso Chat 1.8.0 update (from 1.7.1)
+
+This release adds a container image and the compose files to run it. It also carries the 1.7.2, 1.7.3 and 1.7.4 changes. It changes no settings that need a value, and it needs no new key for the existing app.
+
+New in 1.8.0:
+- A Docker image, with Tesseract and ffmpeg included, is published as ghcr.io/wyn-cmd/miso-chat. docker compose up -d starts it with a Gemini key in .env. The state folder is a named volume, and the site is reachable from this computer only until you set MISO_BIND.
+- docker-compose.https.yml adds Caddy with the secure login cookie on. It needs Compose 2.23 or newer, a DNS name and ports 80 and 443.
+- The server can keep .env, character folders and settings outside the code folder with MISO_STATE_DIR. MISO_TRUSTED_PROXIES tells it which proxy's forwarded address to trust.
+- The 1.7.2 decision model, the 1.7.3 writer model and memory graph, and the 1.7.4 character-creation fixes are included.
+
+Back up first: copy the install folder, including .env and data/, before you extract this zip over it. The zip leaves .env, data/ and the character folders alone.
+
+The terminal client is 1.8.0. Run client/miso_remote.py from this zip.
+
+Miso Chat 1.7.4 update (from 1.7.3)
+
+This release fixes character creation in the terminal client. It changes no settings and needs no new key.
+
+Fixed in 1.7.4:
+- Terminal client: /character-create could not create any character, because the server needs a hex colour and the wizard did not send one. The review screen now has a Colour row (11). It starts from the card's own Colour line, or grey, and is sent when the character is created.
+- Terminal client: /character-create can start from scratch with no file (option 4). The long text fields take several typed lines. Type \n for a new line, and an empty line ends the field. The wizard's fields take the arrow keys, Home and End, Backspace and Delete, and paste, as the chat does. The web wizard already had Start from scratch.
+- Terminal client: /character-create works inside a chat. Before, it was sent to the character as a message. A character made there opens straight away, and /help inside a chat lists the command.
+
+Known issues:
+- The wizard's draft option (1) needs a model key and is not checked end to end in this release.
+
+The terminal client is 1.7.4. Run client/miso_remote.py from this zip. A 1.7.3 client is offered the update when it connects, or you can replace it by hand.
+
+Back up first: copy the install folder, including .env and data/, before you extract this zip over it. The zip leaves .env, data/ and the character folders alone.
+
+Miso Chat 1.7.3 update (from 1.7.2)
+
+This release adds an admin writer model setting, a memory graph on the dream page, and a persistent opencode server with fewer quota stalls. It changes no settings that need a value, and it needs no new key. Every new setting keeps its current behaviour until an admin changes it.
+
+New in 1.7.3:
+- Admin, Writer model (optional): the character profile and character-draft writers can run on a chosen model, such as opencode/beam-free. Empty keeps the Gemini list.
+- Dream page: "See its memory graph" shows the character's memory facts, automatic palace entries, events and the links the dreams wrote. It is read only and makes no model call.
+- opencode runs through one persistent local server instead of starting a process for each call. A free model that runs out of quota is skipped for the next free model.
+- Automatic Mind Palace entries keep 12 by default, and the limit can be set from 2 to 20. An account that already saved a limit keeps it.
+- The decision call gives up after 35 seconds and the chat uses the keyword rules.
+- Emotion tags are always removed from the reply, so no [[...]] shows.
+
+Before you update, note these changes:
+- An opencode reply is sent whole when opencode finishes. Streaming over the server's event stream is in this build but has not been checked against a live opencode server, so opencode chats may still show the reply all at once.
+- The token bar shows the daily budget only, not the tightest window.
+
+Miso Chat 1.7.2 update (from 1.7.1)
+
+This release adds a decision model, character birthdays, and live emoticons in the terminal client. It changes no settings that need a value, and it needs no new key. The new decision model setting is empty, which keeps the keyword rules as before.
+
+New in this update:
+- An admin can set a decision model. It picks each reply's emotion in one-to-one chats, group chats and novels, and the affection, trust and mood affinity steps in one-to-one chats. If it fails, the chats fall back to their own emotion instruction and the keyword rules for five minutes. The admin page has a "Test model performance" button.
+- Characters can have a birthday and a star sign, set in the character editor. On the birthday a candle shows beside the character. Tapping it sprays confetti and shows a note. A birthday mention raises affection, trust and mood affinity.
+- The terminal client shows the character's emoticon in the prompt box. It updates as soon as the emotion arrives, and you can keep typing while it does.
+- The terminal client offers to update itself when the server runs a newer patch of the same major.minor version. It asks first, checks the download's SHA-256, and keeps a copy of the old file as miso_remote.py.bak.
+- /api/version now reports the SHA-256 of the terminal client file the server serves.
+- The opencode connector works with the free opencode models, with no sign-in needed. The prompt is sent as an attached file, so long chats no longer hit the command-line length limit on Windows, and a model that fails reports the reason.
+
+Changed:
+- The emotion is decided after the reply, and it reaches the page as its own event. The reply's text is not held up by it.
+- Decision prompts use the last four messages, shorter card and palace text, and a stable order that keeps DeepSeek's prompt cache hitting.
+
+Known issues:
+- Group chats: the terminal prompt box shows no face for a group.
+- The decision model's calls have no timeout yet, and they are not counted against users' request or token limits.
+- The web chat stays busy until a decided emotion arrives.
+
+Back up first: copy the install folder, including .env and data/, before you extract this zip over it. The zip leaves .env, data/ and the character folders alone.
+
 Miso Chat 1.7.1 update
 
 This release brings the server to 1.7.1 from 1.7.0, keeping the DeepSeek prompt stable across the turns that used to break it. It changes no settings and needs no new key.

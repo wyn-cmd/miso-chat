@@ -25,9 +25,9 @@ MAX_MATCHED = 24
 RECURSION_STEPS = 3
 LOGICS = ("and_any", "and_all", "not_any", "not_all")
 # Automatic entries: the character adds them from the chat (see palace_auto.py). Off unless the user turns it on.
-AUTO_DEFAULT = {"enabled": False, "every": 3, "limit": 20}
+AUTO_DEFAULT = {"enabled": False, "every": 3, "limit": 12}
 AUTO_EVERY_RANGE = (1, 10)
-AUTO_LIMIT_RANGE = (1, MAX_ENTRIES)
+AUTO_LIMIT_RANGE = (2, 20)   # the fewest and most automatic entries a character keeps; the user picks a number in this range
 
 
 class PalaceError(ValueError):
@@ -163,6 +163,17 @@ def validate_settings(data, base=None):
     }
 
 
+def _clamp_saved_limit(data):
+    # A palace saved with a larger automatic limit (the cap was 60) keeps its entries: the limit is brought into range
+    # rather than rejected, since a rejected file would load as empty and the next save would overwrite it.
+    auto = data.get("auto")
+    if isinstance(auto, dict) and isinstance(auto.get("limit"), int) and not isinstance(auto.get("limit"), bool):
+        low, high = AUTO_LIMIT_RANGE
+        data = dict(data)
+        data["auto"] = dict(auto, limit=min(max(auto["limit"], low), high))
+    return data
+
+
 def load_all(folder):
     # Reads leniently: a damaged file means no entries, not a broken chat.
     path = os.path.join(folder, FILE)
@@ -173,6 +184,7 @@ def load_all(folder):
             data = json.load(f)
         if not isinstance(data, dict):
             return [], validate_settings({})
+        data = _clamp_saved_limit(data)
         return validate(data.get("entries", [])), validate_settings(data)
     except (OSError, ValueError, PalaceError):
         return [], validate_settings({})
