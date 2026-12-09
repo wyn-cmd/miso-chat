@@ -211,6 +211,8 @@ function renderCard(card, container, opts) {
     avatar.appendChild(faceIcon(card.color));
   }
   open.appendChild(avatar);
+  const candle = candleButton(card.name, card.birthday);   // on the character's birthday only
+  if (candle) open.appendChild(candle);
 
   const text = el("span", "", "home-text");
   const title = el("span", "", "home-title");

@@ -25,7 +25,7 @@ from charname import display_for, folder_for
 import llm_backends
 import sandbox
 from web import palace, palace_audit, episodes, memory_bank, dreams, eventgraph, quench, memory_policy, tensions, offscreen, examples as examples_mod
-from web import story_bible, docextract, expressions
+from web import story_bible, docextract, expressions, cacheprobe, zodiac, decision
 
 
 def _mk(text):
@@ -96,8 +96,8 @@ def _clean_plain(text):
         t = t[1:-1].strip()
     return t[:1000]
 MEMORY_EVERY = 20       # refresh memory.md every N messages
-DEEPSEEK_SOLO_MEMORY_EVERY = 120   # solo chats on DeepSeek: every 60 turns; the cached history grows to this length
-DEEPSEEK_MEMORY_EVERY = 60         # group chats on DeepSeek: every 60 messages, as the solo chats were before
+DEEPSEEK_SOLO_MEMORY_EVERY = 80    # solo chats on DeepSeek: every 80 messages (40 turns), the best cycle in the continuous-session cache simulation
+DEEPSEEK_MEMORY_EVERY = 80         # group chats on DeepSeek: every 80 messages (40 turns), set to match the solo save
 MEMORY_SNIPPET = 30     # messages fed into a memory.md refresh
 SOLO_TEMPERATURE = 0.95     # creativity for 1:1 chats unless the user sets their own
 GROUP_TEMPERATURE = 0.95    # group members
@@ -105,7 +105,7 @@ GROUP_CONSECUTIVE = 2       # most replies one member may give in a row within o
 AUTO_REPLY_LIMIT = 2        # most replies members give to each other after the director's picks, per turn; 0 turns this off
 AUTO_REQUEST = "Continue the conversation: answer what the group has just said, in character."
 SUMMARY_MAX_MESSAGES = 400  # most messages folded into the running summary in one refresh (a save covers all of them)
-IDLE_SAVE_HOURS = 2         # a DeepSeek solo chat idle this long gets a save, before its cache is gone
+IDLE_SAVE_HOURS = 1         # a DeepSeek solo chat idle for an hour gets a save, while its cache is still likely held
 IDLE_KEEP_MESSAGES = 4      # after an idle save the next message starts from the last two turns (four messages)
 MAX_REGENERATIONS = 30  # regenerations allowed per message; the original reply is kept too, so 31 replies at most
 
@@ -161,6 +161,11 @@ NOTES_GUIDE = (
     "Some of the user's messages begin with notes from the simulation and memory, marked as not written by the user. "
     "Act on them naturally. Never quote them, and never discuss their numbers."
 )
+# The instructions every solo chat shares. They open a solo system prompt, ahead of the character card, so the text is
+# the same for every character and the provider's prompt cache can reuse it after a switch. It is built only from the
+# constants above, so it never changes between characters, chats or turns.
+SOLO_SHARED_HEAD = (NARRATIVE_INSTRUCTION + DIALOGUE_INSTRUCTION + FORMAT_INSTRUCTION + zodiac.ZODIAC_GUIDE
+                    + NOTES_GUIDE).lstrip("\n") + "\n\n"
 # A novel's narrator writes prose, not chat turns. It voices the cast from their cards and never writes speaker labels.
 # Sent to a novel's narrator when some of the cast have emotion pictures. The tag sits on the spoken line
 # itself, so the chat can draw that character's face beside it. Only tagged names get a face.
@@ -177,7 +182,9 @@ def _novel_face_note(names):
 
 
 NOVEL_INSTRUCTION = (
-    "\n\nYou are the narrator of a novel. Write in prose, third person and past tense, the way a novelist does: scene, "
+    "\n\nThis story is a novel, not a chat. The narrative and formatting rules above describe a chat reply and do not "
+    "apply here: write plain prose with no Markdown markers, and do not write the lengthy blocks those rules ask for. "
+    "You are the narrator of a novel. Write in prose, third person and past tense, the way a novelist does: scene, "
     "action and dialogue woven into the narration, with quotation marks around speech. Voice each character in the cast "
     "as their card describes them. Never write a speaker label such as 'Name:'. Keep each passage to a few paragraphs. "
     "The user writes their own lines or direction; answer it inside the story, and do not step out of the narration to "
@@ -234,7 +241,7 @@ def _whole_word(word):
     return pat
 
 
-PROVIDER_PREFIXES = ("deepseek:", "local:", "claude:")
+PROVIDER_PREFIXES = ("deepseek:", "local:", "claude:", "opencode:")
 ZERO_BUDGET_OK = ("3.1-flash-lite",)   # verified to accept thinking_budget=0; other Gemini models are untested
 REASONING_LEVELS = ("low", "medium", "high")
 
@@ -284,18 +291,34 @@ def _text(resp):
         return None
 
 
-EMOTION_TAG = re.compile(r"^\s*\[\[\s*(?:[^\]|\n]+\|)?\s*([a-z]+)\s*\]\]\s*", re.I)
+def decision_call(client, model):
+    # One call to the admin's decision model with a prompt and no history. Returns the answer text. The engine and the
+    # admin's performance test both use it, so both make the same call.
+    def call(prompt):
+        chat = client.chats.create(
+            model=model,
+            config=types.GenerateContentConfig(system_instruction=decision.SYSTEM, temperature=0.2,
+                                               safety_settings=safety_settings()))
+        return _text(chat.send_message(prompt)) or ""
+    return call
+
+
+def _last_user_text(history):
+    return next((e.get("text", "") for e in reversed(history) if e.get("role") == "user"), "")
+
+
+EMOTION_TAG = re.compile(r"^\s*\[\[\s*(?:[^\]|\n]+\|)?\s*([a-z]+)\s*\]{2,}\s*", re.I)
 
 
 def take_emotion_tag(text):
     # A reply may start with [[happy]] (solo or group) or [[Name|happy]] (a novel's cast). Strip that
     # tag and return the known emotion, or leave the text alone when the tag is not one of ours.
+    # The tag is always taken off the front of the reply, even when its word is not one of ours, so no [[...]] shows.
+    # Only a known emotion is returned for the face.
     match = EMOTION_TAG.match(text or "")
     if not match:
         return text, ""
-    emotion = expressions.clean_emotion(match.group(1))
-    if not emotion:
-        return text, ""
+    emotion = expressions.clean_emotion(match.group(1)) or ""
     return (text[match.end():] or ""), emotion
 
 
@@ -362,6 +385,16 @@ def _locked(fn):
 def _now_iso():
     # When a message was sent or finished, in UTC; the page shows it in the reader's local time.
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+
+
+def static_palace(fired, is_group):
+    # The Mind Palace entries that sit in the cached system prompt: the user's own constant entries only. An automatic
+    # entry is made and removed by the character during a chat, and any change to the system prompt breaks the history
+    # cache behind it. Automatic entries therefore go with the per-turn notes, after the history, where a change costs
+    # nothing cached. Empty for a group, which reads the palace from its notes.
+    if is_group:
+        return []
+    return sorted((e for e in fired if e.get("constant") and not e.get("auto")), key=lambda e: e["order"])
 
 
 def pacific_date():
@@ -491,6 +524,16 @@ class TurnResult:
 # A model that sends nothing for this many seconds is skipped for the next one in the chain. Without it, one
 # stalled provider held a reply for several minutes. Steady streaming never trips it. Raise it for a slow local model.
 ATTEMPT_LIMIT = 90
+# A decision call that has not answered by then counts as a failure, and the chats fall back to the keyword rules.
+DECISION_TIMEOUT = 35
+# opencode sends each reply whole, when the CLI has finished, so nothing arrives while it works. Its calls get the
+# CLI's own 300-second timeout (llm_backends.OpencodeChat.send_message) plus a margin, not the streamed limit.
+OPENCODE_ATTEMPT_LIMIT = 330
+
+
+def _attempt_limit(model):
+    # The no-output limit for one attempt at this model.
+    return OPENCODE_ATTEMPT_LIMIT if str(model or "").startswith("opencode:") else ATTEMPT_LIMIT
 
 
 def _tracked(fn, progress):
@@ -506,7 +549,8 @@ def _tracked(fn, progress):
 
 
 def _run_with_limit(fn, progress, *args):
-    # Run fn(*args) in a worker thread and give up when nothing has arrived for ATTEMPT_LIMIT seconds.
+    # Run fn(*args) in a worker thread and give up when nothing has arrived for the attempt's limit (progress["limit"],
+    # ATTEMPT_LIMIT by default).
     # Python cannot stop a thread, so an abandoned call finishes in the background, but its output is ignored.
     box = {}
     done = threading.Event()
@@ -521,9 +565,10 @@ def _run_with_limit(fn, progress, *args):
 
     threading.Thread(target=work, daemon=True).start()
     while not done.wait(1.0):
-        if time.time() - progress["at"] > ATTEMPT_LIMIT:
+        limit = progress.get("limit", ATTEMPT_LIMIT)
+        if time.time() - progress["at"] > limit:
             progress["live"] = False
-            raise TimeoutError(f"no answer for {ATTEMPT_LIMIT} seconds")
+            raise TimeoutError(f"no answer for {limit} seconds")
     if "error" in box:
         raise box["error"]
     return box["value"]
@@ -580,9 +625,18 @@ class Engine:
         self.palace_dir = None   # an account's own palace folder; None means ai_dir
         self.palace_fired = []   # palace keys whose entries matched this turn, read by the server for the usage counts
         self.palace_text = ""
+        # The decision model (web/decision.py). Set by the server per chat and turn; "" means the keyword rules decide.
+        self.decision_model = ""
+        self.decide_attitude = False     # the relationship process is on for this chat
+        self.decide_mood = False         # the mood process is on for this chat
+        self.birthday_possible = False   # the character's card gives a birthday
+        self.today_local = ""            # the user's local date, YYYY-MM-DD, sent with each message
+        self.decision_profile = ""       # the character's saved profile summary, the card the decisions read; "" = the card
+        self._face_note_mode = None      # whether a novel's system prompt was built with the decision model on
+        self.last_decisions = {}         # the decision model's answers for the last reply, read by the server
         self.palace_static = ""  # the constant Mind Palace entries of a solo chat; they sit in the system prompt
         self.mood_text = ""      # the character's simulated state for this turn, set by the server; empty when off
-        self.mood_stable = ""    # the mood's emotion and bands, in the system prompt; changes rarely
+        self.mood_stable = ""    # the list of moods, in the system prompt; the same for every turn
         self.attitude_text = ""  # the relationship changes this turn, set by the server; empty when none
         self.attitude_stable = ""  # the relationship level and its tone, in the system prompt; changes rarely
         self.offscreen_text = "" # what the character did between sessions, set by the server; empty when off
@@ -598,12 +652,17 @@ class Engine:
         self._quench_memo = None           # the quenched older part of the window, kept while its messages do not change
         self._sent_texts = []              # the window texts in the last prompt sent, for the next-prompt estimate
         self._sent_system = None           # the system text that prompt used
+        self._sent_start = 0               # the chat position of the first message in that prompt's history
+        self._sent_full_system = None      # the system instruction as the provider got it (see create_chat_session)
+        self._probe = None                 # the chat's cache diagnostics, created on first use (see _cache_record)
         self.last_quench = None            # the last quenching report, for the context marker
         self.temperature_override = None   # the character's creativity; None = the defaults
         self.reply_length_override = None  # the reply length target in tokens, not counting reasoning; None = no target
         self.summary_file = os.path.join(self.state_dir, "summary.json")
         self.summary_text = ""
         self.summary_covered = 0           # how many messages from the start the summary already covers
+        self.grid_origin = 0               # the message count the save cycle counts from: 0, or the last manual save
+        self._last_request = None          # the newest message as the last reply sent it (notes included), for the save
         self._load_summary()
         self.episodes_file = os.path.join(self.state_dir, "episodes.json")
         self.episodes = []                 # episodic memory: messages that left the window, cut into short episodes
@@ -624,6 +683,8 @@ class Engine:
         self.graph = eventgraph.load(self.graph_file)   # the event memory graph, written by the nightly dream
         self.tensions_file = os.path.join(self.state_dir, tensions.FILE)
         self.tensions = tensions.load(self.tensions_file)   # open narrative tensions, read into each reply's notes
+        if self.tensions.get("shown") is None:
+            tensions.snapshot(self.tensions)     # a record from before the snapshot was kept: list what is open now
         self.tension_mode = tensions.DEFAULT_MODE           # off, dream or save; set by the server from the chat's setting
         self.call_mode = False                              # a live voice call: only spoken lines, set for one turn
         self.world_text = ""                                # the world block for this chat; empty when it has none
@@ -677,6 +738,18 @@ class Engine:
             self.on_request(model or self.model_name)
         else:
             check_and_update_requests()
+
+    def _count_usage(self, usage, model):
+        # One background call's usage, counted against the quota with the same weights as a chat turn.
+        prompt = int(getattr(usage, "prompt_token_count", None) or 0)
+        cached = int(getattr(usage, "cached_content_token_count", None) or 0)
+        output = int(getattr(usage, "candidates_token_count", None) or 0)
+        if not (prompt or output):
+            total = int(getattr(usage, "total_token_count", None) or 0) if usage else 0
+            if total > 0:
+                self._count_tokens(total, model)
+            return
+        self._count_tokens(llm_backends.budget_tokens(prompt, cached, output, model), model)
 
     def _count_tokens(self, n, model=None, detail=None):
         if self.on_tokens is not None:
@@ -869,7 +942,12 @@ class Engine:
     # (see _turn_notes). Changes are: context.md and pinned facts when the user edits them, the memory bank when a
     # refresh or a dream runs, and the summary when the window moves.
     def _build_system_prompt(self):
-        prompt = self.character_prompt
+        # A solo chat and a novel open with the shared instructions (SOLO_SHARED_HEAD), then the card, so the provider's
+        # prompt cache can share that prefix across chats. A novel's own instruction comes last and replaces the chat
+        # format above it. A group keeps its instructions after the card.
+        shared_first = not self.is_group
+        prompt = SOLO_SHARED_HEAD if shared_first else ""
+        prompt += self.character_prompt
         if self.example_text:
             prompt += "\n\n" + self.example_text
         # The world sits after the examples: it changes only when the chat's world is changed, not every turn.
@@ -877,14 +955,17 @@ class Engine:
             prompt += "\n\n--- The world this story is set in ---\n" + self.world_text
         if self.is_novel:
             prompt += NOVEL_INSTRUCTION
-            if self.novel_faces:
+            if self.novel_faces and not self.decision_active():
                 prompt += _novel_face_note(self.novel_faces)
-        else:
+        elif not shared_first:
+            # group chats keep the instructions after the card
             prompt += NARRATIVE_INSTRUCTION
             prompt += DIALOGUE_INSTRUCTION
             prompt += FORMAT_INSTRUCTION
         prompt += self.reply_length_clause()
-        prompt += NOTES_GUIDE
+        if not shared_first:
+            prompt += zodiac.ZODIAC_GUIDE
+            prompt += NOTES_GUIDE
         if self.user_prompt:
             prompt += f"\n\n--- User Persona ---\nThe user interacting with you is playing as the following character:\n{self.user_prompt}"
 
@@ -904,7 +985,9 @@ class Engine:
                     prompt += ("\n\n--- Pinned facts (kept as written; the memory refresh never changes them) ---\n" + pinned)
             except Exception as e:
                 self.log(f"[yellow]Could not load pinned.md: {e}[/yellow]")
-        if self.memory_enabled and os.path.exists(self.memory_bank_file):
+        # A cache-anchored solo chat sends memory.md at the front of its history instead (see _history_with_memory), so a
+        # save does not change the system prompt.
+        if self.memory_enabled and not self.memory_in_history() and os.path.exists(self.memory_bank_file):
             try:
                 mb_content = _read_text(self.memory_bank_file)
                 if mb_content:
@@ -933,20 +1016,22 @@ class Engine:
                        + self.author_note)
         if self.summary_text:
             prompt += "\n\n--- Earlier in this chat (running summary) ---\n" + self.summary_text
-        # The open tensions go last, after the summary: a tension pass or a hand edit can change them on a turn that
-        # changes nothing else, and the provider keeps the prompt only up to its first change. Sitting last, a change
-        # here costs the notes and the newest message, not the whole history behind the block.
+        # The open tensions go last in the system prompt, after the summary. That keeps the block's changes off the rest of
+        # the prompt, but not off the history: the provider sends the system prompt before the history, so any change to
+        # this block stops the cache match there and the whole history is a miss on that turn. A tension changes only at
+        # a save (the save changes the summary too, so it costs nothing extra), on a dream, or by a hand edit mid-cycle.
         tension_block = self._tension_block()
         if tension_block:
             prompt += "\n\n" + tension_block
         self.system_prompt = prompt
+        self._face_note_mode = self.decision_active()
 
     # The notes for one turn: the relationship, the mood, and the palace, episode and event matches. They are sent with
     # the newest user message, not in the system prompt, so the system prompt and the history before that message stay
     # the same from one turn to the next. The text is kept out of the saved chat. The off-screen record is not here: it
     # is the same for the whole session, so it sits in the system prompt (see _build_system_prompt).
     def _turn_notes(self):
-        body = (self.attitude_text + self.mood_text + self._recall_text()).strip()
+        body = (self.attitude_text + self.mood_text + self._recall_text() + self._tension_notes()).strip()
         if body:
             body = "[Notes for this reply, not written by the user.]\n" + body
         if self.call_mode:
@@ -963,7 +1048,25 @@ class Engine:
     def _tension_block(self):
         if self.tension_mode == "off" or self.is_group:
             return ""
-        return tensions.prompt_block(self.tensions)
+        # The threads as they stood at the last save, so a thread resolved or dropped since then leaves the prompt
+        # unchanged (see _tension_notes).
+        return tensions.shown_block(self.tensions)
+
+    # Thread changes since the last save, for the newest message's notes. A thread resolved or dropped mid-cycle is
+    # reported here instead of changing the cached system prompt. Empty when nothing has moved or tensions are off.
+    def _tension_notes(self):
+        if self.tension_mode == "off" or self.is_group:
+            return ""
+        moved = tensions.changes(self.tensions)
+        if not moved:
+            return ""
+        return ("[Open threads changed since the last memory save. The list in the system prompt is older: treat resolved "
+                "threads as settled and dropped ones as gone.]\n- " + "\n- ".join(moved))
+
+    # Takes the threads the prompt lists from the record, at a save or a dream, and keeps them in the record.
+    def _snapshot_tensions(self):
+        tensions.snapshot(self.tensions)
+        tensions.save(self.tensions_file, self.tensions)
 
     # What the model is sent for the user's message: the turn's notes, then the message itself.
     def _turn_message(self, processed):
@@ -1028,7 +1131,13 @@ class Engine:
     def _background_models(self):
         chat_models = self.group_models if (self.is_group and self.group_models) else self.fallback_models
         chat_first = (self.ordered_models(chat_models) or [self.model_name])[0]
-        if str(chat_first or "").startswith(("deepseek:", "openrouter:")):
+        if str(chat_first or "").startswith("opencode:"):
+            # A chat on opencode keeps its background work on opencode: its own model first, then any other opencode model
+            # in the chat's list. The connector moves between free opencode models when one runs out of quota. Only when
+            # none is left does the work fall back to the Gemini chain.
+            order = ([chat_first] + [m for m in chat_models if str(m or "").startswith("opencode:")]
+                     + MEMORY_MODELS_HEAD + MEMORY_MODELS_TAIL)
+        elif str(chat_first or "").startswith(("deepseek:", "openrouter:")):
             order = MEMORY_MODELS_HEAD + MEMORY_MODELS_TAIL
         else:
             order = [chat_first] + MEMORY_MODELS_HEAD + [self.model_name] + MEMORY_MODELS_TAIL
@@ -1043,8 +1152,12 @@ class Engine:
     # save then costs the cache-hit rate instead of a cold miss on another model. The background chain follows it.
     def _save_models(self):
         order = self._background_models()
-        last = str(self.model_name or "")
-        if self.cache_anchored() and last.startswith("deepseek:"):
+        # Every save goes to the model the chat's last message started on, whatever the provider, so the save runs on the
+        # model the character is talking with. The background chain follows in case it fails.
+        chat_models = self.group_models if (self.is_group and self.group_models) else self.fallback_models
+        last = str(self.last_first_model or (self.ordered_models(chat_models) or [self.model_name])[0] or "")
+        if last and (not order or not str(order[0] or "").startswith("opencode:") or last.startswith("opencode:")):
+            # An opencode chat's save stays on opencode: a last model from another provider is left out.
             order = [last] + order
         models = []
         for m in order:
@@ -1116,8 +1229,7 @@ class Engine:
             # budget to a matched entry would drop out of the system prompt and break the prompt cache for the whole
             # history behind it, which is far more expensive than the characters it saves.
             matched_all = list(kept)
-            static = [] if self.is_group else sorted((e for e in fired if e.get("constant")),
-                                                     key=lambda e: e["order"])
+            static = static_palace(fired, self.is_group)
             static_ids = {id(e) for e in static}
             self.palace_static = "\n\n".join(palace.block_for(e) for e in static)
             kept = [e for e in kept if id(e) not in static_ids]
@@ -1196,6 +1308,149 @@ class Engine:
         self.episode_vectors[key] = vectors[0]
         return vectors[0]
 
+    # ---- Decision model (web/decision.py has the prompts, the parsers and the health state) ----
+
+    def decision_active(self):
+        # An admin decision model is set and has not failed lately. While it is down, chats use their own emotion
+        # instruction and the keyword rules, as they did before the model was set.
+        return bool(getattr(self, "decision_model", "")) and not decision.STATE.is_down()
+
+    def emotion_note_on(self):
+        # A one-to-one chat's system prompt carries the emotion instruction only when the chat's own model must pick it.
+        return self.emotions_active() and not self.decision_active()
+
+    def _tension_text(self):
+        # The decision reads the tensions as the last save recorded them, so the text changes only at a save.
+        return tensions.shown_block(self.tensions) if self.tension_mode != "off" else ""
+
+    def _decide(self, prompt, parse):
+        # One multiple-choice call to the admin's decision model. A failed call, or an answer that does not parse, marks
+        # the model down and returns None, so the caller falls back to the keyword rules and the usual prompt.
+        if not self.decision_active():
+            return None
+        error = ""
+        value = None
+        # The call runs on its own thread, so a model that never answers counts as down instead of holding the reply.
+        box = {}
+
+        def work():
+            try:
+                box["text"] = decision_call(self.client, self.decision_model)(prompt)
+            except Exception as err:
+                box["error"] = err
+
+        worker = threading.Thread(target=work, daemon=True)
+        worker.start()
+        worker.join(DECISION_TIMEOUT)
+        if worker.is_alive():
+            error = f"no answer for {DECISION_TIMEOUT} seconds"
+        elif "error" in box:
+            error = str(box["error"])
+        else:
+            value = parse(box.get("text") or "")
+            if value is None:
+                error = "the answer did not parse"
+        if value is None:
+            decision.STATE.failed(f"{self.decision_model}: {error}")
+            self.log(f"[yellow]Decision model {self.decision_model} is down: {error}. Using the keyword rules.[/yellow]")
+            return None
+        decision.STATE.worked()
+        return value
+
+    def _exchange_context(self, card):
+        # The character's own profile summary stands in for its card when one is saved: it is short and written for this.
+        if card == self.character_prompt and self.decision_profile:
+            card = self.decision_profile
+        # The shared context for a decision: the card, the matched palace entries, tensions, the relationship and mood
+        # notes, and the birthday facts. The birthday is today when the card's date is the user's local date.
+        birthday = zodiac.card_birthday(card)
+        today = bool(birthday) and len(self.today_local) == 10 and self.today_local[5:] == birthday["text"][-5:]
+        mention = any(re.search(k, _last_user_text(self.full_history), re.I) for k in zodiac.BIRTHDAY_MENTION)
+        return decision.context_block(card, self.palace_text, self._tension_text(), self.attitude_text, self.mood_text,
+                                      decision.birthday_text(birthday, today, mention))
+
+    def decide_emotion(self, regen=False):
+        # Runs after the reply and before the chat is saved, so the reply's face is known when the reply is shown.
+        # One call: the emotion of the reply. Returns the answer; a missing emotion means the reply keeps its own tag.
+        self.last_decisions = {}
+        if not self.decision_active() or not self.full_history or not self.emotions_active():
+            return self.last_decisions
+        context = self._exchange_context(self.character_prompt)
+        history = decision.history_lines(self.full_history, decision.EMOTION_MESSAGES)
+        self.last_decisions = {"emotion": self._decide(decision.emotion_prompt(context, history, self.character_name),
+                                                       decision.parse_emotion)}
+        return self.last_decisions
+
+    def decide_steps(self, regen=False):
+        # Runs after the reply has been sent, on the chat's own thread: the affection and trust steps and the mood
+        # affinity step for the exchange. A regenerated reply is not settled, so it gets none.
+        if regen or not self.decision_active() or not self.full_history:
+            return self.last_decisions
+        context = self._exchange_context(self.character_prompt)
+        history = decision.history_lines(self.full_history, decision.RELATIONSHIP_MESSAGES)
+        if self.decide_attitude and self.decision_active():
+            self.last_decisions["attitude"] = self._decide(decision.relationship_prompt(context, history),
+                                                           decision.parse_relationship)
+        if self.decide_mood and self.decision_active():
+            self.last_decisions["affinity"] = self._decide(decision.affinity_prompt(context, history),
+                                                           decision.parse_affinity)
+        return self.last_decisions
+
+    def apply_decisions(self, found, result):
+        # Puts a decided emotion on the reply and on its saved record. With no decided emotion the reply keeps whatever
+        # its own tag gave (if any), so a failed decision leaves the usual behaviour.
+        emotion = (found or {}).get("emotion") or ""
+        if not emotion:
+            return
+        if result.replies:
+            result.replies[-1].emotion = emotion
+        for e in reversed(self.full_history):
+            if e.get("role") == "model":
+                e["emotion"] = emotion
+                break
+
+    def _member_emotion(self, block, speaker):
+        # A group member's emotion for its own reply. The member's card and notes are the context; the newest entry of
+        # the history is that reply.
+        context = self._exchange_context(block)
+        history = decision.history_lines(self.full_history, decision.EMOTION_MESSAGES)
+        return self._decide(decision.emotion_prompt(context, history, speaker), decision.parse_emotion)
+
+    def apply_novel_faces(self, result):
+        # A novel's spoken lines get their faces from the decision model. Each quoted line that starts its own line
+        # gets a [[Name|emotion]] tag at the start of that line, the form the chat reads faces from. Other quotes are
+        # left as the narrator wrote them.
+        if not result.replies or not self.novel_faces or not self.decision_active():
+            return
+        reply = result.replies[-1]
+        text = reply.text or ""
+        spans = decision.quote_spans(text)
+        if not spans:
+            return
+        names = list(self.novel_faces)
+        answers = self._decide(decision.novel_prompt(self._exchange_context(self.character_prompt), spans, text, names),
+                               lambda t: decision.parse_novel(t, len(spans), names))
+        if not answers:
+            return
+        new = text
+        used_lines = set()
+        for (start, end, quoted), (speaker, emotion) in sorted(zip(spans, answers), key=lambda x: -x[0][0]):
+            if not speaker or not emotion:
+                continue
+            line_start = text.rfind("\n", 0, start) + 1
+            if text[line_start:start].strip() or line_start in used_lines:
+                continue   # the quote is not the first thing on its line, or the line already has a face
+            used_lines.add(line_start)
+            new = new[:line_start] + f"[[{speaker}|{emotion}]] " + new[line_start:]
+        if new == text:
+            return
+        reply.text = new
+        reply.display = self.restore(new)
+        for e in reversed(self.full_history):
+            if e.get("role") == "model":
+                e["text"] = new
+                break
+
     def send(self, processed, on_delta=None, on_think=None):
         # A regenerate answers the message the last turn answered, so it sends that turn's prompt again. The palace,
         # the notes, the system text and the history are left exactly as that turn set them, so the provider's cache
@@ -1214,6 +1469,7 @@ class Engine:
         # on_delta(speaker, text_so_far) is called as each reply streams in, if given.
         # on_think(speaker, thinking_so_far) is called as reasoning streams in (only when thinking is on).
         start = time.time()
+        total_before = len(self.full_history)   # the new message's chat position, for the cache diagnostics
         if self.is_group:
             result = self._send_group(processed, on_delta, on_think)
         else:
@@ -1221,7 +1477,22 @@ class Engine:
         result.elapsed = time.time() - start
         if not result.ok:
             return result
-        self._count_tokens(result.turn_tokens, detail=result.usage_detail())
+        detail = result.usage_detail()
+        turn_model = self.last_first_model or self.model_name
+        if detail["input_tokens"] or detail["output_tokens"]:
+            # The turn is counted with the same weights as its calls. DeepSeek calls are counted call by call, so this
+            # only changes what other providers are charged.
+            weighted = llm_backends.budget_tokens(detail["input_tokens"], detail["cached_tokens"], detail["output_tokens"],
+                                                  turn_model)
+        else:
+            weighted = result.turn_tokens
+        self._count_tokens(weighted, detail=detail)
+        # The decision model picks the faces and exchange steps before the chat is saved. Group members pick their own
+        # emotion inside their turn (_member_reply).
+        # A one-to-one reply's emotion is decided after the reply is sent (the worker in web/app.py), so the reply is
+        # not held up by it. A novel's quotes must be tagged before the reply is saved, so they are done here.
+        if self.decision_active() and not self.is_group and self.is_novel:
+            self.apply_novel_faces(result)
         self.save()
         if self.policy_enabled and not regen:
             # The memories that went into this turn's prompt are credited by the user's next message. Scoring is an
@@ -1233,8 +1504,65 @@ class Engine:
                 memory_policy.save(self.policy_file, self.policy)
             except Exception as err:
                 self.log(f"[yellow]Memory retention bookkeeping failed: {err}[/yellow]")
-        result.memory_due = self.memory_enabled and len(self.full_history) > 0 and len(self.full_history) % self.memory_every() == 0
+        result.memory_due = self.memory_enabled and len(self.full_history) > 0 and self.save_due(len(self.full_history))
+        self._cache_record(result, processed, turn_model, regen, total_before)
         return result
+
+    # One line of cache diagnostics for a reply, in the chat's cache_log.jsonl (see web/cacheprobe.py). The message
+    # text is not written, only its hash. A logging fault is reported in the chat log and never fails the reply.
+    def _cache_record(self, result, processed, turn_model, regen, total_before):
+        try:
+            if self._probe is None:
+                self._probe = cacheprobe.CacheProbe(self.state_dir)
+            usage = result.usage_detail()
+            model = str(turn_model or "")
+            provider = model.split(":", 1)[0] if ":" in model else "gemini"
+            entry = {"t": cacheprobe.stamp(), "kind": "reply", "chat": self.character_name, "group": bool(self.is_group),
+                     "model": model, "provider": provider, "regen": bool(regen),
+                     "messages_before": total_before, "messages_after": len(self.full_history),
+                     "input": usage["input_tokens"], "cached": usage["cached_tokens"],
+                     "uncached": max(0, usage["input_tokens"] - usage["cached_tokens"]),
+                     "output": usage["output_tokens"], "total": result.total_tokens if isinstance(result.total_tokens, int) else None,
+                     "seconds": round(usage["seconds"], 2), "memory_due": bool(result.memory_due),
+                     "idle_anchor": self.idle_anchor, "processed_chars": len(processed or "")}
+            # Where this message sits in the memory cycle: 0 is the message a save covered up to.
+            if self.memory_enabled:
+                entry["since_save"] = (total_before - self.cycle_origin(total_before)) % self.memory_every()
+            # The newest message as sent, notes included. Its stored form has no notes, which shows as a break on the next reply.
+            last = getattr(self, "_last_request", None) or {}
+            sent = last.get("text") if last.get("index") == total_before else None
+            if sent is not None and processed is not None and sent.endswith(processed):
+                notes = sent[:len(sent) - len(processed)]
+                entry["notes_chars"] = len(notes)
+                entry["notes_hash"] = cacheprobe.digest(notes)
+            if self.is_group:
+                # A group reply calls each member in turn, so only the turn's totals are kept here, without the prefix check.
+                entry["break"] = "group"
+            else:
+                items = {self._sent_start + i: text for i, text in enumerate(self._sent_texts)}
+                if sent is not None:
+                    items[total_before] = sent
+                entry.update(self._probe.compare(self._sent_full_system, items))
+                entry["window_start"] = self._sent_start
+            self._probe.write(entry)
+        except Exception as err:
+            self.log(f"[yellow]Cache log not written: {err}[/yellow]")
+
+    # One line for a memory save's own call, so its cache hits show beside the replies. Reported like _cache_record.
+    def _cache_save_record(self, model, usage, idle):
+        try:
+            if self._probe is None:
+                self._probe = cacheprobe.CacheProbe(self.state_dir)
+            prompt = _usage(usage, "prompt_token_count")
+            cached = _usage(usage, "cached_content_token_count")
+            output = _usage(usage, "candidates_token_count")
+            self._probe.write({"t": cacheprobe.stamp(), "kind": "save", "chat": self.character_name,
+                               "model": str(model or ""), "idle": bool(idle), "messages": len(self.full_history),
+                               "input": prompt if isinstance(prompt, int) else None,
+                               "cached": cached if isinstance(cached, int) else None,
+                               "output": output if isinstance(output, int) else None})
+        except Exception as err:
+            self.log(f"[yellow]Cache log not written: {err}[/yellow]")
 
     def forget_memories(self):
         # The forgetting pass: a memory that has proved no use is dropped, and one that never came up is dropped once
@@ -1247,7 +1575,10 @@ class Engine:
         kept = []
         for entry in entries:
             key = palace.palace_key(entry)
-            if entry.get("auto") and key not in core and memory_policy.should_forget(self.policy, key):
+            # Never forgotten: the user's own entries (not auto), core memory, and always-on (constant) entries, which
+            # are in every reply's prompt. pinned.md is a separate file this pass never opens.
+            protected = not entry.get("auto") or key in core or bool(entry.get("constant"))
+            if not protected and memory_policy.should_forget(self.policy, key):
                 self.policy_forgotten.append(entry["title"] or entry["content"][:60])
                 continue
             kept.append(entry)
@@ -1294,15 +1625,21 @@ class Engine:
         return level
 
     def create_chat_session(self, model_name):
+        if self.is_novel and self._face_note_mode != self.decision_active():
+            self._build_system_prompt()   # the novel's face instruction follows the decision model's state
         contents = self._window(self.window_size(), labelled=False)
         active = self.sandbox_active()
-        emotions = self.emotions_active()
+        emotions = self.emotion_note_on()
+        # The full system instruction as sent. Kept for the cache diagnostics, so a change to any of its parts shows.
+        system_text = (self.system_prompt + self._memory_system_part(bool(contents))
+                       + (SANDBOX_NOTE if active else "")
+                       + (EMOTION_NOTE if emotions else ""))
+        self._sent_full_system = system_text
         return self.client.chats.create(
             model=model_name,
             history=contents if contents else None,
             config=types.GenerateContentConfig(
-                system_instruction=(self.system_prompt + (SANDBOX_NOTE if active else "")
-                                    + (EMOTION_NOTE if emotions else "")),
+                system_instruction=system_text,
                 temperature=self.temperature_value(),
                 safety_settings=safety_settings(),
                 thinking_config=thinking_config_for(model_name, self.thinking, self.reasoning_for(model_name)),
@@ -1359,7 +1696,7 @@ class Engine:
                 "clip": bool(self.clip_enabled), "clip_saved": parts["clip_saved"],
                 "cached_weight": self.budget_weight()}
 
-    # What one cached prompt token counts for in the token budget. A tenth on DeepSeek, a whole token otherwise. The
+    # What one cached prompt token counts for in the token budget. A twentieth on DeepSeek, a whole token otherwise. The
     # model is the one the next prompt goes to: the pinned one first, as _send_solo and the director pick it.
     def budget_weight(self):
         models = self.group_models if self.is_group else self.fallback_models
@@ -1389,6 +1726,11 @@ class Engine:
     # in steps of window_step() and keeps at least CLIP_KEEP messages whole.
     def clip_cut(self, total):
         step = self.window_step()
+        # A DeepSeek group's window moves at its save, so the clip boundary moves there too. It sits one save behind, which
+        # keeps a whole save period of messages whole, more than CLIP_KEEP. Otherwise the boundary moved CLIP_KEEP messages
+        # after each save, and the history broke there, not at the save.
+        if self.is_group and self._first_model_deepseek(True):
+            return max(0, (total // step - 1) * step)
         return max(0, ((total - CLIP_KEEP) // step) * step)
 
     # Where the summary and the episodes stop for a chat of total messages: messages before this point are the ones
@@ -1473,14 +1815,47 @@ class Engine:
     def _window(self, size, labelled):
         parts = self._window_parts(size, labelled, len(self.full_history))
         self.last_quench = parts["report"]
-        self._sent_texts = [text for _, text in parts["formatted"]]
+        formatted = self._history_with_memory(parts["formatted"])
+        self._sent_texts = [text for _, text in formatted]
+        self._sent_start = parts["start"]
         self._sent_system = self._window_system()
-        return [types.Content(role=role, parts=[types.Part.from_text(text=text)]) for role, text in parts["formatted"]]
+        return [types.Content(role=role, parts=[types.Part.from_text(text=text)]) for role, text in formatted]
 
     # The system text the window's prompt is sent with: the chat's own prompt for a solo chat, and the text every
     # group member shares for a group chat (each member's own block comes after the history).
     def _window_system(self):
         return self._group_system() if self.is_group else self.system_prompt
+
+    # memory.md goes at the front of the history for a cache-anchored solo chat, so that a save changes the history the
+    # save already moves and leaves the system prompt cached. Groups and other chats keep it in the system prompt.
+    def memory_in_history(self):
+        return bool(self.memory_enabled) and not self.is_group and self.cache_anchored()
+
+    # The memory.md block as it is sent, or "" when there is none. Read at each call, so a save shows on the next request.
+    def memory_block(self):
+        if not self.memory_enabled or not os.path.exists(self.memory_bank_file):
+            return ""
+        try:
+            content = _read_text(self.memory_bank_file)
+        except Exception as e:
+            self.log(f"[yellow]Could not load memory.md: {e}[/yellow]")
+            return ""
+        return f"--- Long-Term Memory Bank (memory.md) ---\n{content}" if content else ""
+
+    # The block is put on the first user message of the history, which is the start the anchor already moves at a save.
+    # With no history, the block goes in the system prompt instead (see _memory_system_part).
+    def _history_with_memory(self, formatted):
+        block = self.memory_block() if (formatted and self.memory_in_history()) else ""
+        if not block:
+            return list(formatted)
+        role, text = formatted[0]
+        return [(role, block + "\n\n" + text)] + list(formatted[1:])
+
+    def _memory_system_part(self, has_history):
+        if has_history or not self.memory_in_history():
+            return ""
+        block = self.memory_block()
+        return ("\n\n" + block) if block else ""
 
     def _call(self, chat, text, speaker, on_delta, on_think=None):
         # Send one message. With on_delta, stream the reply and call on_delta(speaker, text_so_far)
@@ -1543,21 +1918,25 @@ class Engine:
     def _send_solo(self, processed, on_delta=None, on_think=None):
         result = TurnResult()
         response = None
+        sent = self._turn_message(processed)
+        turn_index = len(self.full_history)   # where this user message lands in the history
         for model in self.ordered_models(self.fallback_models):
             if on_delta:
                 on_delta(self.character_name, "")  # a failed attempt's partial text is discarded
             if on_think:
                 on_think(self.character_name, "")
-            progress = {"at": time.time(), "live": True}
+            progress = {"at": time.time(), "live": True, "limit": _attempt_limit(model)}
             try:
                 chat = self.create_chat_session(model)
-                response = _run_with_limit(self._call, progress, chat, self._turn_message(processed), self.character_name,
+                response = _run_with_limit(self._call, progress, chat, sent, self.character_name,
                                            _tracked(on_delta, progress), _tracked(on_think, progress))
                 if not _text(response):   # an empty answer is a failed attempt: move on, never save it
                     raise RuntimeError("the model sent an empty reply")
                 self.model_name = model
                 if not self.pinned_model and self.persist_config:
                     _write_json(CONFIG_FILE, {"last_model": model})
+                # The save sends this same text for the message, so its request shares the cached prefix up to it.
+                self._last_request = {"index": turn_index, "text": sent, "plain": processed}
                 result.ok = True
                 break
             except Exception as err:
@@ -1670,13 +2049,13 @@ class Engine:
                 on_delta(label, "")
             if on_think:
                 on_think(label, "")
-            progress = {"at": time.time(), "live": True}
+            progress = {"at": time.time(), "live": True, "limit": _attempt_limit(model)}
             try:
                 chat = self.client.chats.create(
                     model=model,
                     history=contents if contents else None,
                     config=types.GenerateContentConfig(
-                        system_instruction=self._group_system() + (EMOTION_NOTE if emotion_on else ""),
+                        system_instruction=self._group_system() + (EMOTION_NOTE if emotion_on and not self.decision_active() else ""),
                         temperature=self.temperature_value(),
                         thinking_config=thinking_config_for(model, self.thinking, self.reasoning_for(model)),
                         tools=_tools(False)),
@@ -1707,6 +2086,11 @@ class Engine:
         self.full_history.append({"role": "model", "speaker": name, "text": raw, "ts": _now_iso(),
                                   **({"thinking": thought} if thought else {}),
                                   **({"emotion": emotion} if emotion else {})})
+        if emotion_on and self.decision_active():
+            decided = self._member_emotion(block, label)
+            if decided:
+                result.replies[-1].emotion = decided
+                self.full_history[-1]["emotion"] = decided
         found = getattr(resp, "usage_metadata", None)
         for key, value in (("prompt", _usage(found, "prompt_token_count")),
                              ("cached", _usage(found, "cached_content_token_count")),
@@ -1726,7 +2110,7 @@ class Engine:
         if self.world_text:
             text += "\n\n--- The world this story is set in ---\n" + self.world_text
         return (text + NARRATIVE_INSTRUCTION + DIALOGUE_INSTRUCTION + FORMAT_INSTRUCTION + self.reply_length_clause()
-                + NOTES_GUIDE)
+                + zodiac.ZODIAC_GUIDE + NOTES_GUIDE)
 
     # One member's own text: its card, its note from the user and its examples, sent in the message just before the
     # reply is asked for, after the shared history. Returns (text, colour).
@@ -1778,13 +2162,26 @@ class Engine:
                 return line[:limit]
         return ""
 
+    # The message count the save cycle counts from. It is 0, except in a cache-anchored chat after a manual /save, which
+    # restarts the cycle at that point: the next scheduled save then comes one period later, not at the next multiple.
+    def cycle_origin(self, total):
+        if self.cache_anchored() and 0 < self.grid_origin <= total:
+            return self.grid_origin
+        return 0
+
+    # True when a scheduled memory save is due after the message that brought the chat to total messages.
+    def save_due(self, total):
+        origin = self.cycle_origin(total)
+        return total > origin and (total - origin) % self.memory_every() == 0
+
     # The chat position the director's history starts at when the director runs on DeepSeek. A memory save runs every
     # MEMORY_EVERY messages and cuts at summary_cut of the total at that point, so this is the cut of the last save point.
     # It moves only at those points, which is what keeps the history the same between them. Without memory saves it still
     # moves on the same schedule, so the history never grows past one save period.
     def memory_anchor(self, total):
         period = self.memory_every()
-        saved_at = (total // period) * period
+        origin = self.cycle_origin(total)
+        saved_at = origin + ((total - origin) // period) * period
         base = self.summary_cut(saved_at) if saved_at > 0 else 0
         # After an idle save the history starts at its last few messages, until the next period's save moves past them.
         if self.idle_anchor is not None and base < self.idle_anchor <= total:
@@ -2173,6 +2570,7 @@ class Engine:
                   "updated": counts["updated"], "removed": counts["removed"], "dropped": dropped,
                   "events": events_added, "evolved": evolved, "items": items}
         _write_json(self.dream_file, record)
+        self._snapshot_tensions()
         self._build_system_prompt()
         return record
 
@@ -2207,9 +2605,7 @@ class Engine:
                 resp = chat.send_message(prompt)
                 if count_requests:
                     usage = getattr(resp, "usage_metadata", None)
-                    total = usage.total_token_count if usage and hasattr(usage, "total_token_count") else 0
-                    if isinstance(total, int) and total > 0:
-                        self._count_tokens(total, m)
+                    self._count_usage(usage, m)
                 text = _text(resp)
                 if text and text.strip():
                     break
@@ -2247,9 +2643,7 @@ class Engine:
                                                        safety_settings=safety_settings()))
                 resp = chat.send_message(text)
                 usage = getattr(resp, "usage_metadata", None)
-                total = usage.total_token_count if usage and hasattr(usage, "total_token_count") else 0
-                if isinstance(total, int) and total > 0:
-                    self._count_tokens(total, m)
+                self._count_usage(usage, m)
                 result = docextract.parse(_text(resp) or "")
                 if result is not None:
                     return result
@@ -2296,9 +2690,10 @@ class Engine:
         lines = tensions.new_lines(self.tensions, self.full_history)
         if not lines:
             return 0
+        # The nightly dream pass. A save-time pass runs after the save instead (see _tension_after_save).
         prompt = tensions.build_prompt(self.tensions, lines)
-        models = self._memory_models()
         text, attempts = None, 0
+        models = self._memory_models()
         for m in models:
             attempts += 1
             before_call(m)
@@ -2438,6 +2833,10 @@ class Engine:
                 self.summary_covered = max(0, int(data.get("covered", 0)))
             except (TypeError, ValueError):
                 self.summary_covered = 0
+            try:
+                self.grid_origin = max(0, int(data.get("origin", 0)))
+            except (TypeError, ValueError):
+                self.grid_origin = 0
 
     def _save_summary(self, text, covered):
         self.summary_text = text
@@ -2447,7 +2846,7 @@ class Engine:
     def _write_summary_state(self):
         _write_json(self.summary_file, {"text": self.summary_text, "covered": self.summary_covered,
                                         "idle_anchor": self.idle_anchor, "idle_done": self.idle_done,
-                                        "last_model": self.last_first_model})
+                                        "last_model": self.last_first_model, "origin": self.grid_origin})
 
     def _chat_first_model(self):
         return str((self.ordered_models(self.fallback_models) or [self.model_name])[0] or "")
@@ -2507,18 +2906,9 @@ class Engine:
 
     # The save for a DeepSeek solo chat: the chat's own system prompt and history come first, so the save reuses the
     # cached prefix, and the save instructions are the last message.
-    def _cached_save_call(self, model, missing_text, want_summary):
+    def _cached_save_call(self, model, missing_text, want_summary, idle=False):
         active = self.sandbox_active()
-        system = self.system_prompt + (SANDBOX_NOTE if active else "") + (EMOTION_NOTE if self.emotions_active() else "")
-        # The save starts from the anchor the chat's last request used, so its prompt shares that cached prefix. The reply
-        # just written, and anything after the chat's request, follow the prefix as text.
-        total = len(self.full_history)
-        chat_total = self.save_base(total)
-        parts = self._window_parts(self.window_size(), False, chat_total)
-        formatted = list(parts["formatted"])
-        later = self.full_history[chat_total:total]
-        formatted += [(e.get("role", "user"), text) for e, text in zip(later, self._stage_one_texts(later))]
-        contents = [types.Content(role=role, parts=[types.Part.from_text(text=text)]) for role, text in formatted]
+        system, contents = self._cached_base(idle)
         prompt = (MEMORY_CHANGES_PROMPT + "\n\nNew History Snippet to Analyze:\nThe recent messages above.")
         if missing_text:
             prompt += "\n\nMessages that have just left the recent window, oldest first:\n" + missing_text
@@ -2531,6 +2921,89 @@ class Engine:
                                                safety_settings=safety_settings(), tools=_tools(active)),
         )
         return chat.send_message(prompt)
+
+    # A one-off request that shares the chat's cached prefix: the chat's system prompt and history, then the instructions
+    # and request as the final message. Used by the Mind Palace check run at save time, on the chat's own model first.
+    # The system prompt is left as the chat sends it, so the check does not break the cache.
+    # base, when given, is a (system, contents) pair captured before a save, so the check shares that request's prefix
+    # even after the save has changed the prompt. models, when given, is the order to try.
+    def ask_cached(self, instructions, request, base=None, models=None):
+        active = self.sandbox_active()
+        system, contents = base if base is not None else self._cached_base()
+        final = instructions + "\n\n" + request
+        last_err = None
+        for model in (models if models is not None else self._save_models()):
+            try:
+                self._count_request(model)
+                chat = self.client.chats.create(
+                    model=model,
+                    history=contents if contents else None,
+                    config=types.GenerateContentConfig(system_instruction=system, temperature=0.9,
+                                                       safety_settings=safety_settings(), tools=_tools(active)),
+                )
+                text = _text(chat.send_message(final))
+                if text and text.strip():
+                    return text.strip(), model
+                last_err = RuntimeError("the model sent an empty reply")
+            except Exception as err:
+                last_err = err
+        raise RuntimeError(f"no model could write that ({last_err})")
+
+    # The tension pass for a save, captured before the save runs. It keeps the prompt and history the save is sent, so
+    # the pass after the save reads the same cached prefix. None when no message is waiting to be read.
+    def _tension_job(self, idle=False):
+        if self.tension_mode != "save" or self.is_group:
+            return None
+        if not tensions.new_lines(self.tensions, self.full_history):
+            return None
+        return {"prompt": tensions.build_prompt(self.tensions, [], in_context=True),
+                "base": self._cached_base(idle), "covered": len(self.full_history)}
+
+    # Runs the captured tension pass after the memory save. The save's own request and this one share the prompt and history
+    # before the save, so only the save's changes to memory.md and the summary, and the message after, break the cache.
+    # The save's model goes first, then the save chain. A failed pass leaves the messages unread, for the next save.
+    def _tension_after_save(self, job, model):
+        models = [model] + [m for m in self._save_models() if m != model]
+        try:
+            text, _model = self.ask_cached(tensions.SYSTEM, job["prompt"], base=job["base"], models=models)
+            opened, resolved = tensions.parse(text)
+            tensions.apply(self.tensions, opened, resolved, turn=job["covered"])
+            self.tensions["covered"] = job["covered"]
+            tensions.save(self.tensions_file, self.tensions)
+        except Exception as err:
+            self.log(f"[yellow]Tension pass after the memory save failed: {err}[/yellow]")
+
+    # The chat's cached prefix as a save or a check sends it: the system prompt the chat uses, and the history from the
+    # anchor its last request used, with the newest message as it was sent and the reply after it.
+    def _cached_base(self, idle=False):
+        active = self.sandbox_active()
+        system = self.system_prompt + (SANDBOX_NOTE if active else "") + (EMOTION_NOTE if self.emotion_note_on() else "")
+        # A scheduled save starts from the anchor the chat's last request used, so its prompt shares that cached prefix.
+        # The reply just written, and anything after the chat's request, follow the prefix as text.
+        # An idle save comes after the chat's last request and often after a scheduled save moved the anchor, so it
+        # starts from the anchor the chat's next request will use. Then it is the request that the next turn reuses.
+        total = len(self.full_history)
+        chat_total = total if idle else self.save_base(total)
+        parts = self._window_parts(self.window_size(), False, chat_total)
+        formatted = list(parts["formatted"])
+        # The chat's last request sent its newest user message with the turn's notes. The save sends that exact text, so
+        # its prefix matches the last request up to and including the message. Used only while the stored entry still
+        # holds the same message at the same place in the history. An idle save matches the next request, which sends the
+        # message as plain text, so it is not used there.
+        sent = self._last_request
+        if not idle and sent and 0 <= sent["index"] < len(self.full_history):
+            pos = sent["index"] - parts["start"]
+            entry = self.full_history[sent["index"]]
+            if (0 <= pos < len(formatted) and entry.get("role") == "user" and entry.get("text") == sent["plain"]
+                    and formatted[pos][0] == "user"):
+                formatted[pos] = ("user", sent["text"])
+        later = self.full_history[chat_total:total]
+        formatted += [(e.get("role", "user"), text) for e, text in zip(later, self._stage_one_texts(later))]
+        # The same placement as the chat's own requests, so the save shares the cached prefix.
+        formatted = self._history_with_memory(formatted)
+        system += self._memory_system_part(bool(formatted))
+        contents = [types.Content(role=role, parts=[types.Part.from_text(text=text)]) for role, text in formatted]
+        return system, contents
 
     def edit_message(self, index, text):
         # Replace the wording of one saved message (user line, reply or narrator event). No model call.
@@ -2620,13 +3093,19 @@ class Engine:
         _write_history(self.memory_file, self.full_history)
         return True
 
-    def update_memory_bank(self, idle=False, plain=False, models=None):
+    def update_memory_bank(self, idle=False, plain=False, models=None, reset_cycle=False):
+        # reset_cycle is set by a manual /save: in a cache-anchored chat the save cycle then counts from this save, so the
+        # next scheduled save comes one period later and the manual save takes the place of that cache break.
         # Rewrite memory.md from the recent history, trying models in order. plain sends the save as ordinary text on the
         # non-DeepSeek models, used for a save before a model switch. models overrides the chain, for a save that has to
         # start on one model: a switch between two DeepSeek models runs it where the anchored history is still cached.
         if not self.full_history:
             self.log("[yellow]No chat history to save yet! (OwO)[/yellow]")
             return
+
+        # With the chat set to read tensions on each memory save, the pass runs after the save, on the prompt and history
+        # the save is sent. Captured here, before the save changes anything.
+        tension_job = self._tension_job(idle)
 
         if models is None:
             models = self._save_models()
@@ -2649,7 +3128,7 @@ class Engine:
         if cached:
             # Messages from the prompt's history start on are already in the save's history, so only the ones before it
             # are sent as text.
-            held_from = self.memory_anchor(self.save_base(len(self.full_history)))
+            held_from = self.memory_anchor(len(self.full_history) if idle else self.save_base(len(self.full_history)))
             missing = self.full_history[start:min(cutoff, held_from)]
             summary_turns = "\n".join(f"{e.get('speaker') or e.get('role', 'user')}: {e.get('text', '')[:CLIP_CHARS]}" for e in missing)
 
@@ -2680,7 +3159,8 @@ class Engine:
                                "Keep the points from the existing summary that still matter.")
 
                 if cached:
-                    resp = self._cached_save_call(m, self.safe_text(summary_turns) if summary_turns else "", want_summary)
+                    resp = self._cached_save_call(m, self.safe_text(summary_turns) if summary_turns else "", want_summary,
+                                                  idle=idle)
                 else:
                     chat = self.client.chats.create(
                         model=m,
@@ -2689,9 +3169,13 @@ class Engine:
                     resp = chat.send_message(prompt)
 
                 usage = getattr(resp, "usage_metadata", None)
-                total = usage.total_token_count if usage and hasattr(usage, "total_token_count") else 0
-                if isinstance(total, int) and total > 0:
-                    self._count_tokens(total, m)
+                self._count_usage(usage, m)
+                # How much of the save's prompt the provider served from its cache, so a save that missed shows in the log.
+                prompt_n = getattr(usage, "prompt_token_count", None)
+                cached_n = getattr(usage, "cached_content_token_count", None)
+                if isinstance(prompt_n, int) and prompt_n > 0:
+                    self.log(f"[dim]Memory save on {m}: {int(cached_n or 0)} of {prompt_n} prompt tokens came from the cache.[/dim]")
+                self._cache_save_record(m, usage, idle)
 
                 text = (_text(resp) or "").strip()
                 text = re.sub(r"^```markdown\s*", "", text)
@@ -2717,18 +3201,16 @@ class Engine:
                         self.idle_anchor = cutoff
                         self.idle_done = len(self.full_history)
                     self._save_summary(summary_text, cutoff)
+                if reset_cycle and not idle and self.cache_anchored():
+                    self.grid_origin = cutoff
+                    self._write_summary_state()
                 self._add_episodes(cutoff)
+                if tension_job:
+                    # Its own error handling: a failed pass must not send the save to the next model.
+                    self._tension_after_save(tension_job, m)
+                # The save moves the prompt on, so the threads it lists are taken again here, after the pass.
+                self._snapshot_tensions()
                 self._build_system_prompt()
-                # With the chat set to read tensions on each memory save, the tension pass runs now. Its failure
-                # leaves the saved memory bank as it is.
-                if self.tension_mode == "save":
-                    try:
-                        self.tension_pass("save", self._count_request)
-                    except Exception as err:
-                        self.log(f"[yellow]Tension pass after the memory save failed: {err}[/yellow]")
-                    # The pass may have changed the threads that the prompt above was built from. Rebuild, so the prompt
-                    # matches the saved record. The next turn rebuilds it again anyway.
-                    self._build_system_prompt()
                 self.log(f"[dim green]Updated memory.md: {counts['added']} added, {counts['updated']} updated, "
                          f"{counts['removed']} removed.[/dim green]")
                 return
@@ -2739,4 +3221,4 @@ class Engine:
         if not os.path.exists(self.memory_bank_file):
             with open(self.memory_bank_file, "w", encoding="utf-8") as f:
                 f.write("# Memory Bank\n\n## Relationships\nActive roleplay partnership.\n\n## Key Facts\n- Session is active and saved.\n")
-            self.log("[green]Created baseline memory.md successfully![/green]")
+            self.log("[yellow]Every model failed the memory save, so a placeholder memory.md was written. Facts from this chat are not in it yet.[/yellow]")

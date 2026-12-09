@@ -27,9 +27,14 @@ class ExpressionError(ValueError):
     pass
 
 
+# Names the model may give that are read as one of the seven. "warm" is read as "happy".
+EMOTION_ALIASES = {"warm": "happy"}
+
+
 def clean_emotion(value):
-    # One of the seven names, or "" when it is not one of them.
+    # One of the seven names, or "" when it is not one of them (after the aliases above).
     name = str(value or "").strip().lower()
+    name = EMOTION_ALIASES.get(name, name)
     return name if name in EMOTIONS else ""
 
 

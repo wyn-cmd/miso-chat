@@ -11,6 +11,8 @@
 
 import re
 
+from web import zodiac
+
 EMOTIONS = ("calm", "warm", "tired", "lonely")
 ENERGY_MAX = 100.0
 AFFINITY_MAX = 100.0
@@ -72,6 +74,8 @@ AFFINITY_EVENTS = {
                     r"\bi was thinking (about|of) you\b", r"\bthinking of you\b"]),
     "dismissed": (-1.0, [r"\bgo away\b", r"\bleave me alone\b", r"\bshut up\b", r"\bi'?m bored\b", r"\byou'?re boring\b"]),
     "unkind": (-1.0, [r"\bidiot\b", r"\bstupid\b", r"\buseless\b", r"\bworthless\b", r"\bi hate you\b"]),
+    # A birthday mentioned to the character: a high gain. Counted only when the card has a birthday (birthday flag).
+    "birthday": (2.5, zodiac.BIRTHDAY_MENTION),
 }
 AFFINITY_EVENTS_COMPILED = {name: (gain, [re.compile(p, re.I) for p in pats])
                             for name, (gain, pats) in AFFINITY_EVENTS.items()}
@@ -85,10 +89,13 @@ _NEGATIONS = {"not", "never", "nothing", "nobody", "without", "dont", "didnt", "
               "isnt", "arent", "wasnt", "werent"}
 
 
-def _event_hits(text):
+def _event_hits(text, birthday=False):
     # Each event at most once per message, with no negation in the words just before its phrase.
+    # The birthday event counts only when the character has a birthday (birthday=True).
     hits = []
     for name, (gain, patterns) in AFFINITY_EVENTS_COMPILED.items():
+        if name == "birthday" and not birthday:
+            continue
         for p in patterns:
             found = False
             for m in p.finditer(text):
@@ -103,9 +110,10 @@ def _event_hits(text):
     return hits
 
 
-def affinity_from_text(text, reply=""):
+def affinity_from_text(text, reply="", birthday=False):
     # The event gains for one exchange: the user's words, plus half of the character's reply, the positives capped.
-    user = _event_hits(text or "")
+    # Only the user's words can mention the birthday; the character's own reply never does.
+    user = _event_hits(text or "", birthday)
     char = _event_hits(reply or "")
     positive = sum(g for g in user if g > 0) + REPLY_SCALE * sum(g for g in char if g > 0)
     negative = sum(g for g in user if g < 0) + REPLY_SCALE * sum(g for g in char if g < 0)
@@ -172,14 +180,17 @@ def lite_allowance(daily_tokens, request_cap):
 # One exchange: the user wrote and the character answered. The state is first moved to now. A silence long enough
 # to count as a rest starts the conversation count again. Only exchanges past the allowance cost energy. Every
 # exchange adds affinity and resets silence.
-def on_exchange(state, now, allowance, text="", reply=""):
+def on_exchange(state, now, allowance, text="", reply="", birthday=False, decided=None):
+    # decided, when given, is the affinity gain the decision model chose (web/decision.py). It replaces the keyword
+    # events for this exchange; the flat gain, the welcome back and the comfort gain still apply.
     s = advance(state, now)
     back_after_silence = (now - s["last_user"]) / 3600 >= REST_AFTER_HOURS
     if back_after_silence:
         s["streak"] = 0
     if s["streak"] >= allowance:
         s["energy"] = max(0.0, s["energy"] - EXHAUST_COST)
-    gain = EXCHANGE_GAIN + affinity_from_text(text, reply) + (WELCOME_BACK if back_after_silence else 0.0)
+    events = float(decided) if decided is not None else affinity_from_text(text, reply, birthday)
+    gain = EXCHANGE_GAIN + events + (WELCOME_BACK if back_after_silence else 0.0)
     if comforting(text):
         gain += 0.5   # a cuddle or a rest in the chat is closeness as well as energy
         s["energy"] = min(ENERGY_MAX, s["energy"] + COMFORT_GAIN)
@@ -238,16 +249,19 @@ def affinity_band(value):
 # prompt, so each band crossing rewrites that prompt and the whole history behind it is billed at the cache-miss rate,
 # while the emotion already carries the loudest part of them (a tired character has low energy, a warm one high
 # affinity).
-def describe_stable(state, with_bands=True):
-    # The part of the mood that changes only with the emotion or a band (energy low/medium/high, affinity distant to
-    # devoted). The numbers change every turn, so they are not sent. This text sits in the system prompt, which is
-    # rebuilt only when it changes.
+def describe_static():
+    # The moods the character can be in and what each one feels like. The same for every chat and every turn, so it
+    # sits in the cached system prompt and never breaks the cache.
+    lines = ["[Moods you can be in]"]
+    lines += [f"- {name}: {TONE[name]}" for name in EMOTIONS]
+    lines.append("Your current mood is given in the notes with each message.")
+    return "\n".join(lines)
+
+
+def describe_current(state):
+    # The mood for one reply: the emotion, the energy and affinity bands, and the emotion's tone. It changes when the
+    # emotion or a band changes, so it goes with the newest message, after the history, where a change costs nothing
+    # cached.
     energy, affinity = round(state["energy"]), round(state["affinity"])
-    line = f"Emotion: {state['emotion']}."
-    if with_bands:
-        line += f" Energy {energy_band(energy)}. Affinity {affinity_band(affinity)}."
-    return "\n".join([
-        "[How you feel right now]",
-        line,
-        TONE[state["emotion"]],
-    ])
+    return (f"Current mood: {state['emotion']}. Energy {energy_band(energy)}. Affinity {affinity_band(affinity)}.\n"
+            f"{TONE[state['emotion']]}")

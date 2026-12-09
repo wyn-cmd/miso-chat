@@ -5,7 +5,9 @@
 #
 # Environment:
 #     GEMINI_API_KEY          required
-#     MISO_DATA_DIR           app.db and per-user chat state (default ./data)
+#     MISO_STATE_DIR          .env, character folders and settings files (default: the project folder)
+#     MISO_DATA_DIR           app.db and per-user chat state (default: data inside the state folder)
+#     MISO_TRUSTED_PROXIES    comma-separated addresses or networks of reverse proxies whose X-Forwarded-For is trusted
 #     MISO_COOKIE_SECURE      defaults to 1; set to 0 only for plain-http testing on a private network
 import asyncio
 import collections
@@ -32,26 +34,29 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.gzip import GZipMiddleware
 
 from google import genai
-from rp_core import Engine, MAX_REGENERATIONS, SOLO_WINDOW, GROUP_WINDOW, SOLO_TEMPERATURE, GROUP_TEMPERATURE, REASONING_LEVELS, DEFAULT_FALLBACKS, IDLE_SAVE_HOURS
+from rp_core import decision_call, Engine, MAX_REGENERATIONS, SOLO_WINDOW, GROUP_WINDOW, SOLO_TEMPERATURE, GROUP_TEMPERATURE, REASONING_LEVELS, DEFAULT_FALLBACKS, IDLE_SAVE_HOURS
 from charname import display_for, folder_for
 import sandbox
 import llm_backends
-from web import providers, editor, profiles, recommend, transfer, ocr, palace, palace_audit, palace_auto, lorebook, draft, branches, private_groups, secure, backup, user_personas, account_profiles, pricing, exporting, checkins, cardimport, dreams, mood, attitude, novels, worlds, tensions, passwords, scenarios, search, offscreen, relationship, story_bible, docextract, memory_bank, music, voice, minigames, expressions, vision, gallery
+from web import providers, editor, profiles, recommend, transfer, ocr, palace, palace_audit, palace_auto, lorebook, draft, branches, private_groups, secure, backup, user_personas, account_profiles, pricing, exporting, checkins, cardimport, dreams, mood, attitude, novels, worlds, tensions, passwords, scenarios, search, offscreen, relationship, story_bible, docextract, memory_bank, music, voice, minigames, expressions, vision, gallery, debugexport, zodiac, decision, decision_tests, memgraph
 import pytz
-from web.store import REMEMBER_SECONDS, Store, DEFAULT_SETTINGS, TIERS, TIER_MONTHLY_TOKENS, budget_days, recent_days, verify_password, needs_rehash, ADMIN_NAME
+from web.store import REMEMBER_SECONDS, Store, DEFAULT_SETTINGS, TIERS, TIER_MONTHLY_TOKENS, TIER_DAILY_TOKENS, TIER_WEEKLY_TOKENS, budget_days, recent_days, verify_password, needs_rehash, ADMIN_NAME
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CHAR_ROOT = os.path.dirname(HERE)
+# Where .env, the character folders and the settings files live. MISO_STATE_DIR moves them out of the code
+# folder, so a container can keep all of its state on one volume. Unset, it is the project folder as before.
+STATE_ROOT = os.environ.get("MISO_STATE_DIR") or CHAR_ROOT
 # VERSION sits at the project root. The terminal client compares its major.minor with this.
 APP_VERSION = open(os.path.join(CHAR_ROOT, "VERSION"), encoding="utf-8").read().strip() if os.path.isfile(os.path.join(CHAR_ROOT, "VERSION")) else "unknown"
 
 # Read the project's .env (if any) before the settings below are read.
 from dotenv_loader import load_dotenv  # noqa: E402
-load_dotenv(os.path.join(CHAR_ROOT, ".env"))
+load_dotenv(os.path.join(STATE_ROOT, ".env"))
 # Two-factor secrets are sealed with MISO_SECRET_KEY. Make one on first start and keep it in .env, so
 # every restart can open them. If .env can't be written, the two-factor routes refuse instead of guessing.
 if not os.environ.get("MISO_SECRET_KEY"):
-    _env_path = os.path.join(CHAR_ROOT, ".env")
+    _env_path = os.path.join(STATE_ROOT, ".env")
     try:
         _before = open(_env_path, encoding="utf-8").read() if os.path.exists(_env_path) else ""
         _key = secure.new_server_key()
@@ -60,7 +65,7 @@ if not os.environ.get("MISO_SECRET_KEY"):
         os.environ["MISO_SECRET_KEY"] = _key
     except OSError:
         pass
-DATA_DIR = os.environ.get("MISO_DATA_DIR") or os.environ.get("ROLEPLAY_DATA_DIR") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
+DATA_DIR = os.environ.get("MISO_DATA_DIR") or os.environ.get("ROLEPLAY_DATA_DIR") or os.path.join(STATE_ROOT, "data")
 COOKIE_SECURE = (os.environ.get("MISO_COOKIE_SECURE") or os.environ.get("ROLEPLAY_COOKIE_SECURE") or "1") != "0"   # on unless turned off for plain-http testing
 # The __Host- prefix makes the browser accept the cookie only from this exact host over https, so no other
 # subdomain can set or replace it. Plain-http testing keeps the plain name, because the browser would refuse the prefix.
@@ -143,6 +148,22 @@ def _colour_map(root):
         if d.startswith((".", "__")) or not os.path.isfile(os.path.join(root, d, "character.md")):
             continue
         out[display_for(d)] = colour_of(root, d) or NEUTRAL_HEX
+    return out
+
+
+def _birthday_summary(root, folder):
+    # The birthday a character card gives, as {"text", "sign"} for the page, or None. Only the date and sign leave.
+    info = zodiac.folder_birthday(os.path.join(root, folder))
+    return {"text": info["text"], "sign": info["sign"]} if info else None
+
+
+def _birthday_map(root, folders):
+    # Display name -> birthday summary, for the characters that have one. The page draws a candle on their day.
+    out = {}
+    for folder in folders:
+        summary = _birthday_summary(root, folder)
+        if summary:
+            out[display_for(folder)] = summary
     return out
 
 
@@ -291,6 +312,20 @@ def _media_features(st, user):
     return {"vision": bool(vision.choose_vision_model(chat, cfg)), "image": bool(image), "gallery": bool(image)}
 
 
+def _trusted_proxy_nets():
+    # MISO_TRUSTED_PROXIES: addresses or networks (10.0.0.5, 172.18.0.0/16) of reverse proxies in front of the
+    # server, such as a proxy container. Entries that do not parse are ignored.
+    nets = []
+    for part in os.environ.get("MISO_TRUSTED_PROXIES", "").split(","):
+        part = part.strip()
+        if part:
+            try:
+                nets.append(ipaddress.ip_network(part, strict=False))
+            except ValueError:
+                pass
+    return nets
+
+
 def client_ip(request):
     # Behind the tunnel every request arrives from localhost, so the real address comes from Cloudflare's
     # header. It is trusted only from localhost, because anyone else could send it.
@@ -301,6 +336,19 @@ def client_ip(request):
             return str(ipaddress.ip_address(forwarded))
         except ValueError:
             pass
+    else:
+        # A listed proxy appends the address it saw to X-Forwarded-For, so the last entry is the one to
+        # believe. Anything earlier in the list came from the client and could be made up.
+        try:
+            peer_ip = ipaddress.ip_address(peer)
+        except ValueError:
+            peer_ip = None
+        if peer_ip is not None and any(peer_ip in net for net in _trusted_proxy_nets()):
+            for item in reversed(request.headers.get("x-forwarded-for", "").split(",")):
+                try:
+                    return str(ipaddress.ip_address(item.strip()))
+                except ValueError:
+                    continue
     return peer or "unknown"
 
 
@@ -556,6 +604,17 @@ DEFAULT_DAILY_PCT = 10
 DEFAULT_WEEKLY_PCT = 20
 
 
+def _cap_tokens(saved, kind, default):
+    # The token cap for a window (daily or weekly) of one tier: the saved token cap, None when the saved percent applies,
+    # or the tier's default when nothing is saved.
+    if f"{kind}_tokens" in saved:
+        value = saved[f"{kind}_tokens"]
+        return int(value) if value not in (None, "") else None
+    if f"{kind}_pct" in saved:
+        return None
+    return default
+
+
 def _tier_config(st):
     # Each tier's monthly token cap, daily and weekly limits (percent of the monthly cap), the providers it may use, and models it may not use.
     # Saved by the admin Tiers page.
@@ -620,9 +679,15 @@ def _tier_config(st):
     out = {}
     for t in TIERS:
         s = saved.get(t) if isinstance(saved.get(t), dict) else {}
+        # Saved token caps win. A saved percent (older admin pages) keeps the percent. Otherwise the tier's default
+        # token cap applies, or the default percent where the tier has none.
+        daily_tokens = _cap_tokens(s, "daily", TIER_DAILY_TOKENS[t])
+        weekly_tokens = _cap_tokens(s, "weekly", TIER_WEEKLY_TOKENS[t])
         out[t] = {"monthly_tokens": int(s.get("monthly_tokens", TIER_MONTHLY_TOKENS[t])),
                   "daily_pct": int(s.get("daily_pct", DEFAULT_DAILY_PCT)),
                   "weekly_pct": int(s.get("weekly_pct", DEFAULT_WEEKLY_PCT)),
+                  "daily_tokens": daily_tokens,
+                  "weekly_tokens": weekly_tokens,
                   "providers": [p for p in s.get("providers", TIER_PROVIDERS_DEFAULT[t]) if p in PROVIDER_ALL],
                   "blocked_models": [m for m in s.get("blocked_models", []) if isinstance(m, str)]}
     return out
@@ -665,6 +730,13 @@ BUDGET_KINDS = (
 )
 
 
+def _writer_models(st):
+    # The models the profile and character-draft writers try, in order. The admin's writer model alone when one is set
+    # (for example an opencode model), else None, which keeps the fixed Gemini list.
+    model = (st.store.get_setting("writer_model") or "").strip()
+    return [model] if model else None
+
+
 def _budget_limits(st, user):
     # The token budget for each window (None = no budget). Monthly: the admin's figure, else the tier cap.
     # Daily and weekly: the admin's figure, else a share of this account's monthly budget.
@@ -680,6 +752,8 @@ def _budget_limits(st, user):
         budget = user.get(column)
         if budget is None and monthly is not None:
             budget = monthly * pct // 100
+            if cfg.get(f"{kind}_tokens"):
+                budget = int(cfg[f"{kind}_tokens"])
         out[kind] = budget
     return out
 
@@ -876,10 +950,29 @@ def _set_offscreen(slot, text):
 
 
 # Puts the newest off-screen fragments and twist in the prompt for the next reply, when the chat's switch is on.
+def _chat_cache_live(engine):
+    # True when the chat's last message is recent enough that the provider still holds its cached prompt. The window is
+    # the idle-save hours, after which the cache is gone anyway.
+    if not engine.full_history:
+        return False
+    try:
+        last = datetime.datetime.fromisoformat(str(engine.full_history[-1].get("ts") or ""))
+    except ValueError:
+        return False
+    if last.tzinfo is None:
+        last = last.replace(tzinfo=datetime.timezone.utc)
+    age = datetime.datetime.now(datetime.timezone.utc) - last
+    return age.total_seconds() < IDLE_SAVE_HOURS * 3600
+
+
 def _offscreen_start(st, uid, name, slot):
     row = st.store.director_get(uid, name)
     if not row or not row["enabled"]:
         _set_offscreen(slot, "")
+        return
+    # A new off-screen record waits for the next session. Inside a live cache it would rewrite the system prompt and
+    # break the history behind it, so this chat keeps the text it started with until it has been idle.
+    if _chat_cache_live(slot.engine):
         return
     block = offscreen.prompt_block(offscreen.load(_offscreen_folder(st, uid, name)))
     _set_offscreen(slot, ("\n\n" + block) if block else "")
@@ -956,7 +1049,7 @@ def _idle_save_one(st, user, name):
         return
     try:
         if slot.engine.idle_save():
-            log(f"idle save for {name} (user {user['id']}) after {IDLE_SAVE_HOURS} hours without a message")
+            log(f"idle save for {name} (user {user['id']}) after {round(IDLE_SAVE_HOURS * 60)} minutes without a message")
     finally:
         slot.lock.release()
 
@@ -1023,26 +1116,32 @@ def _set_mood_stable(slot, text):
 def _mood_start(st, uid, name, slot):
     now = time.time()
     state = mood.advance(mood.load(st.store.mood_get(uid, name), now), now)
-    # A chat on DeepSeek leaves the energy and affinity bands out of the prompt. They sit in the system prompt, so each
-    # band crossing rewrites it and the provider bills the whole history behind it at the cache-miss rate. Every other
-    # model keeps them.
-    _set_mood_stable(slot, mood.describe_stable(state, with_bands=not slot.engine.cache_anchored()))
-    slot.engine.mood_text = ""   # the per-turn numbers are no longer sent; see describe_stable
+    # The moods themselves are the same every turn, so they sit in the cached system prompt. The current mood changes
+    # with the emotion and the bands, so it goes with the newest message: a change there does not rewrite the prompt.
+    _set_mood_stable(slot, mood.describe_static())
+    slot.engine.mood_text = "\n\n" + mood.describe_current(state)
 
 
 # Messages a lite account can send in a day, from the lite tier's daily token share and the daily request cap. A
 # stretch of talk within this allowance never wears a character out, so free and lite users are not exhausted.
 def _lite_allowance(st):
     lite = _tier_config(st)["lite"]
-    daily_tokens = lite["monthly_tokens"] * lite["daily_pct"] // 100
+    daily_tokens = lite["daily_tokens"] or lite["monthly_tokens"] * lite["daily_pct"] // 100
     return mood.lite_allowance(daily_tokens, st.store.get_setting("user_daily_cap"))
 
 
 # Counts one exchange after a reply. It loads the stored state again rather than using the one from the start of the
 # turn, so a lonely check-in or another write made meanwhile is kept.
-def _mood_settle(st, uid, name, text="", reply=""):
+def _has_birthday(st, name):
+    # Whether the character's card gives a birthday. A birthday mention scores only then.
+    return zodiac.folder_birthday(os.path.join(st.char_root, name)) is not None
+
+
+def _mood_settle(st, uid, name, text="", reply="", decided=None):
+    # decided is the decision model's answers for this reply, if it ran; a missing affinity step keeps the keyword rules.
     now = time.time()
-    state = mood.on_exchange(mood.load(st.store.mood_get(uid, name), now), now, _lite_allowance(st), text, reply)
+    state = mood.on_exchange(mood.load(st.store.mood_get(uid, name), now), now, _lite_allowance(st), text, reply,
+                             birthday=_has_birthday(st, name), decided=(decided or {}).get("affinity"))
     # With relationships on, mood drifts a little toward the relationship's affection, one way only.
     if st.store.get_setting("attitude_enabled") == "1" and st.store.attitude_get(uid, name):
         state = mood.link_to(state, attitude.load(st.store.attitude_get(uid, name))["affection"])
@@ -1066,18 +1165,23 @@ def _set_attitude_stable(slot, text):
 def _att_start(st, uid, name, slot, text):
     trust_mult, affection_mult = _att_multipliers(st, name)
     state, result = attitude.apply(attitude.load(st.store.attitude_get(uid, name)), text,
-                                   affection_multiplier=affection_mult, trust_multiplier=trust_mult)
-    _set_attitude_stable(slot, attitude.describe_stable(state))
-    changes = attitude.describe_changes(state, result)
-    slot.engine.attitude_text = ("\n\n" + changes) if changes else ""
+                                   affection_multiplier=affection_mult, trust_multiplier=trust_mult,
+                                   birthday=_has_birthday(st, name))
+    # Nothing of the relationship sits in the cached system prompt any more. The level, the flags that move in ordinary
+    # talk and what changed this turn all go with the newest message, after the history.
+    _set_attitude_stable(slot, "")
+    notes = attitude.describe_notes(state, result)
+    slot.engine.attitude_text = ("\n\n" + notes) if notes else ""
 
 
 # Applies the same message to the stored scores after a reply. It loads the row again, as _mood_settle does.
-def _att_settle(st, uid, name, text, reply=""):
+def _att_settle(st, uid, name, text, reply="", decided=None):
+    # decided is the decision model's answers for this reply, if it ran; without both steps the keyword rules decide.
     trust_mult, affection_mult = _att_multipliers(st, name)
     state, _result = attitude.apply(attitude.load(st.store.attitude_get(uid, name)), text,
                                     affection_multiplier=affection_mult, trust_multiplier=trust_mult,
-                                    char_text=reply)
+                                    char_text=reply, birthday=_has_birthday(st, name),
+                                    decided=(decided or {}).get("attitude"))
     st.store.attitude_save(uid, name, attitude.to_row(state))
 
 
@@ -1228,6 +1332,7 @@ def _card_for(st, folder):
             "background_meta": editor.background_meta(st.char_root, name),
             "music": music.character_tracks(st.char_root, name),
             "color": colour_of(st.char_root, folder) or NEUTRAL_HEX,
+            "birthday": _birthday_summary(st.char_root, folder),
             "creator": creator, "creator_profile": _creator_linkable(st, creator)}
 
 
@@ -1809,12 +1914,17 @@ def _reply_bounds(store):
     return int(store.get_setting("reply_min_tokens")), int(store.get_setting("reply_max_tokens"))
 
 
+# The reply length an account gets until it picks one. Users can still set any value in the admin's range.
+DEFAULT_REPLY_TOKENS = 160
+
+
 def _reply_target(st, uid):
-    # This account's reply length target, kept inside the admin's range. None = no target.
+    # This account's reply length target, kept inside the admin's range. An account that has not picked one gets
+    # DEFAULT_REPLY_TOKENS, also kept inside the range.
+    lo, hi = _reply_bounds(st.store)
     raw = _pref_int(st.store.get_pref(uid, "reply_length"))
     if raw is None:
-        return None
-    lo, hi = _reply_bounds(st.store)
+        raw = DEFAULT_REPLY_TOKENS
     return max(lo, min(hi, raw))
 
 
@@ -1879,14 +1989,48 @@ def _wait_for_save(uid, name):
         done.wait(timeout=SAVE_WAIT_SECONDS)
 
 
-def _save_after_reply(st, user, name, slot, done):
+def _palace_due(pdir):
+    # Counts this turn toward the Mind Palace check and says whether a check is due now. Off unless automatic entries
+    # are on. Best-effort: a failure counts as not due.
     try:
-        # Waits here until the turn that started the save has released the chat's lock.
+        _, cfg = palace.load_all(pdir)
+        return bool(cfg["auto"]["enabled"]) and palace_auto.due(pdir, cfg["auto"]["every"])
+    except Exception as err:
+        log(f"palace check schedule failed: {err}")
+        return False
+
+
+def _run_palace_check(name, user, engine, pdir):
+    # The automatic Mind Palace check: a model call on the chat's cached prefix that may add or correct entries. Best-effort,
+    # so a failure is logged and the chat carries on.
+    try:
+        summary = palace_auto.run(engine, pdir)
+        if summary and (summary["added"] or summary["edited"]):
+            log(f"palace for {name} (user {user['id']}): added {summary['added']!r}, "
+                f"replaced {summary['replaced']!r}, edited {summary['edited']}")
+    except Exception as err:
+        log(f"palace check failed for {name}: {err}")
+
+
+def _after_reply(st, user, name, slot, done, job):
+    # Everything that runs after a reply has been sent, in order, on one thread that holds the chat's lock. The next
+    # message on the chat waits for it (_wait_for_save). job says what is due: the affection, trust and mood steps of the
+    # exchange, a Mind Palace check, and a memory save. The steps are decided by the decision model when it is set up,
+    # else by the keyword rules, and they are saved before the palace check and the save read the chat.
+    try:
         with slot.lock:
-            if st.store.usage_today(user["id"])["requests"] < _effective_cap(st, user):
+            if job["mood"] or job["att"]:
+                slot.engine.decide_steps()
+            if job["mood"]:
+                _mood_settle(st, user["id"], name, job["processed"], reply=job["reply"], decided=slot.engine.last_decisions)
+            if job["att"]:
+                _att_settle(st, user["id"], name, job["processed"], reply=job["reply"], decided=slot.engine.last_decisions)
+            if job["palace"]:
+                _run_palace_check(name, user, slot.engine, job["palace"])
+            if job["memory"] and st.store.usage_today(user["id"])["requests"] < _effective_cap(st, user):
                 slot.engine.update_memory_bank()
-    except Exception as err:  # memory refresh is best-effort
-        log(f"memory refresh failed for {name} (user {user['id']}): {err}")
+    except Exception as err:  # best-effort: a failed step never fails the reply, which has already been sent
+        log(f"after-reply work failed for {name} (user {user['id']}): {err}")
     finally:
         with _SAVES_GUARD:
             if _SAVES_PENDING.get((user["id"], name)) is done:
@@ -1894,7 +2038,8 @@ def _save_after_reply(st, user, name, slot, done):
         done.set()
 
 
-def _run_turn(st, user, name, slot, message, regen=False, call=False):
+def _run_turn(st, user, name, slot, message, regen=False, call=False, today=""):
+    # today is the user's local date (YYYY-MM-DD) from the browser or terminal, for the character's birthday.
     # Run one turn on a worker thread and yield SSE events.
     #
     # Gemini calls block, so they never run on the event loop. Events, in order:
@@ -1954,6 +2099,15 @@ def _run_turn(st, user, name, slot, message, regen=False, call=False):
                         _set_offscreen(slot, "")
                     elif not regen:
                         _offscreen_start(st, user["id"], name, slot)
+                    # The admin's decision model, if one is set, picks this chat's emotion and exchange steps (web/decision.py).
+                    slot.engine.decision_model = st.store.get_setting("decision_model") or ""
+                    slot.engine.decide_attitude = att_on
+                    slot.engine.decide_mood = mood_on
+                    slot.engine.birthday_possible = _has_birthday(st, name)
+                    slot.engine.today_local = today or slot.engine.today_local
+                    prof = profiles.read_profile(os.path.join(st.char_root, name))
+                    slot.engine.decision_profile = (f"{prof.get('headline') or ''}\n{prof.get('info') or ''}".strip()[:800]
+                                                    if prof else "")
                     slot.engine.call_mode = bool(call)
                     try:
                         result = slot.engine.send(processed, on_delta=on_delta, on_think=on_think)
@@ -1974,12 +2128,6 @@ def _run_turn(st, user, name, slot, message, regen=False, call=False):
                     detail = (result.error or "no answer")[:200]
                     events.put(("error", {"code": "model_failed", "message": f"No model answered: {detail}"}))
                     return
-                if mood_on and result.replies and not regen:
-                    _mood_settle(st, user["id"], name, processed,
-                                 reply=(result.replies[-1].text if result.replies else ""))
-                if att_on and result.replies and not regen:
-                    _att_settle(st, user["id"], name, processed,
-                                reply=(result.replies[-1].text if result.replies else ""))
                 if result.replies and not regen:   # a new user message was accepted: count it for the character
                     _count_character_message(st, user, name)
                 if result.replies and not regen and slot.engine.palace_enabled and slot.engine.palace_dir:
@@ -1992,6 +2140,7 @@ def _run_turn(st, user, name, slot, message, regen=False, call=False):
                     st.store.add_usage(user["id"], messages=(0 if regen else 1) + len(result.replies),
                                        provider=provider_of(model_used), model=model_used)
                 _check_budget_alerts(st, user)
+                events.put(("usage", _usage_summary(st, user)))
                 events.put(("done", {
                     "replies": [{"speaker": r.speaker, "color": r.color, "text": r.display, "model": r.model,
                                  "thinking": r.thinking, "emotion": r.emotion}
@@ -1999,28 +2148,42 @@ def _run_turn(st, user, name, slot, message, regen=False, call=False):
                     "selected": result.selected,
                     "selector_note": result.selector_note,
                 }))
-                # Automatic Mind Palace entries: every few turns the character may add or correct one.
+                # The decision model's emotion for a one-to-one reply, after the reply is already on its way. It arrives
+                # as its own event, and is saved to the chat before the next message is read. A failure leaves the
+                # reply as it is.
+                eng = slot.engine
+                if result.replies and not eng.is_group and not eng.is_novel and eng.decision_active():
+                    try:
+                        found = eng.decide_emotion(regen)
+                        if found.get("emotion"):
+                            eng.apply_decisions(found, result)
+                            eng.save()
+                            events.put(("emotion", {"speaker": result.replies[-1].speaker,
+                                                    "emotion": found["emotion"]}))
+                    except Exception as err:
+                        # The decision did not run: the model is marked down, so the next replies use their own emotion
+                        # instruction and the keyword rules until it is tried again.
+                        decision.STATE.failed(f"{eng.decision_model}: {err}")
+                        log(f"emotion decision failed for {name}: {err}")
+                # Automatic Mind Palace entries: on the user's frequency. A check that is due on a turn that also saves runs
+                # just before that save, on the same cached prefix.
                 pdir = slot.engine.palace_dir
+                palace_now = False
                 if (pdir and slot.engine.palace_enabled and result.replies and not regen
                         and st.store.usage_today(user["id"])["requests"] < _effective_cap(st, user)
                         and not _budget_block(st, user)):
-                    try:
-                        _, auto_cfg = palace.load_all(pdir)
-                        if auto_cfg["auto"]["enabled"] and palace_auto.due(pdir, auto_cfg["auto"]["every"]):
-                            summary = palace_auto.run(slot.engine, pdir)
-                            if summary and (summary["added"] or summary["edited"]):
-                                log(f"palace for {name} (user {user['id']}): added {summary['added']!r}, "
-                                    f"replaced {summary['replaced']!r}, edited {summary['edited']}")
-                    except Exception as err:   # the automatic check is best-effort
-                        log(f"palace check failed for {name}: {err}")
-                if result.memory_due and st.store.usage_today(user["id"])["requests"] < _effective_cap(st, user):
-                    # The save runs once the reply is sent, on its own thread. It keeps the chat's lock until it is
-                    # done, so the next message on this chat waits for it.
+                    palace_now = _palace_due(pdir)
+                memory_now = bool(result.memory_due) and st.store.usage_today(user["id"])["requests"] < _effective_cap(st, user)
+                scored = bool(result.replies) and not regen
+                job = {"processed": processed, "reply": (result.replies[-1].text if result.replies else ""),
+                       "mood": bool(mood_on and scored), "att": bool(att_on and scored),
+                       "palace": pdir if palace_now else None, "memory": memory_now}
+                if job["mood"] or job["att"] or job["palace"] or job["memory"]:
+                    # One thread, started once the reply is sent, takes the chat's lock; the next message waits for it.
                     done = threading.Event()
                     with _SAVES_GUARD:
                         _SAVES_PENDING[(user["id"], name)] = done
-                    threading.Thread(target=_save_after_reply, args=(st, user, name, slot, done), daemon=True).start()
-                events.put(("usage", _usage_summary(st, user)))
+                    threading.Thread(target=_after_reply, args=(st, user, name, slot, done, job), daemon=True).start()
         finally:
             events.put(_END)
 
@@ -2103,7 +2266,9 @@ def _run_command(st, user, name, is_group, word, arg):
                 return {"notice": "No history to save yet."}
             if st.store.usage_today(user["id"])["requests"] >= _effective_cap(st, user):
                 return {"notice": "Daily request cap reached, so memory.md was not refreshed."}
-            eng.update_memory_bank()   # this command already holds the chat's lock (see above)
+            if eng.palace_enabled and eng.palace_dir and _palace_due(eng.palace_dir):
+                _run_palace_check(name, user, eng, eng.palace_dir)   # due checks run just before the save, as scheduled
+            eng.update_memory_bank(reset_cycle=True)   # this command already holds the chat's lock (see above)
             _drop_slot(st, user, name)   # the next reply reloads the new memory.md
             return {"notice": "memory.md refreshed."}
     return {"notice": "Nothing to do."}
@@ -2244,7 +2409,7 @@ async def _plain_reply(send, status, text):
 
 
 def make_app(client=None, data_dir=None, char_root=None):
-    char_root = char_root or CHAR_ROOT
+    char_root = char_root or STATE_ROOT
     data_dir = data_dir or DATA_DIR
     os.chdir(char_root)  # engine paths (character folders, group configs) are relative
     if client is None:
@@ -3253,6 +3418,8 @@ def make_app(client=None, data_dir=None, char_root=None):
         for n in solo:
             info = expressions.public(os.path.join(st.char_root, n))
             if info:
+                # decided: the decision model picks this character's emotion after each reply, so the reply carries no tag.
+                info["decided"] = bool(st.store.get_setting("decision_model")) and not decision.STATE.is_down()
                 expression_map[display_for(n)] = info
         private_icons = [i["name"] for i in private_groups.list_for(st.data_dir, user["id"])
                          if editor.icon_path(_private_group_root(st, user["id"]), i["id"]) is not None]
@@ -3292,6 +3459,7 @@ def make_app(client=None, data_dir=None, char_root=None):
                 "worlds": [{"id": w["id"], "name": w["name"]} for w in _world_store(st, user)["items"]],
                 "world_default": _world_store(st, user)["default"],
                 "personas": _persona_list(st, user), "colors": _colour_map(st.char_root),
+                "birthdays": _birthday_map(st.char_root, solo),
                 "icons": [display_for(n) for n in solo + list(groups) + load_personas(st.char_root) if _has_icon(st.char_root, display_for(n))] + private_icons,
                 "backgrounds": list(bg_ids), "default_backgrounds": _default_art(), "bg_ids": bg_ids,
                 "expressions": expression_map,
@@ -3923,8 +4091,19 @@ def make_app(client=None, data_dir=None, char_root=None):
         user = require(request)
         name, is_group = _resolve_profile(st, character, user)
         slot = _slot(st, user, name, is_group)
-        with slot.lock:
-            info = slot.engine.context_estimate()
+        # Waits only briefly for the lock. A reply's save or palace check can hold it for a while, and the terminal waits
+        # for this estimate before it shows the prompt again. Without the lock the estimate is read as it is (it only
+        # reads); if that fails too, the caller is told to try again and leaves the figure out.
+        if slot.lock.acquire(timeout=0.75):
+            try:
+                info = slot.engine.context_estimate()
+            finally:
+                slot.lock.release()
+        else:
+            try:
+                info = slot.engine.context_estimate()
+            except Exception:
+                raise HTTPException(409, "The chat is saving; the estimate will show after it finishes.")
         info["character"] = _label(st, user, name)
         return info
 
@@ -3945,7 +4124,10 @@ def make_app(client=None, data_dir=None, char_root=None):
             return JSONResponse({"command": result})
         _check_caps(st, user)
         slot = await run_in_threadpool(_slot, st, user, name, is_group)
-        return StreamingResponse(_run_turn(st, user, name, slot, message, call=bool(body.get("call"))),
+        today = str(body.get("today", "") or "")
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", today):
+            today = ""
+        return StreamingResponse(_run_turn(st, user, name, slot, message, call=bool(body.get("call")), today=today),
                                  media_type="text/event-stream", headers=SSE_HEADERS)
 
     @app.post("/api/autofill")
@@ -4825,6 +5007,16 @@ def make_app(client=None, data_dir=None, char_root=None):
         return Response(body, media_type=media,
                         headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})
 
+    @app.get("/api/debug-export")
+    async def debug_export(request: Request):
+        # A zip of this account's chats, relationship values and settings, for finding out what went wrong.
+        # It only reads: nothing is written to data/.
+        user = require(request)
+        body = await run_in_threadpool(debugexport.build, st.data_dir, st.char_root, st.store, user, APP_VERSION)
+        filename = f"miso-debug-{time.strftime('%Y-%m-%d-%H%M')}.zip"
+        return Response(body, media_type="application/zip",
+                        headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})
+
     @app.post("/api/undo")
     async def undo(request: Request):
         _csrf(request)
@@ -5126,7 +5318,7 @@ def make_app(client=None, data_dir=None, char_root=None):
             return profiles.generate(llm_backends.with_usage(st.client, _system_sink(st)), card,
                                      on_call=lambda model: _count_system_call(st, model),
                                      gate=st.profile_gate, wait_timeout=30, priority=True,
-                                     known_tags=_known_tags(st))
+                                     known_tags=_known_tags(st), models=_writer_models(st))
         try:
             prof = await run_in_threadpool(work)
         except profiles.ProfileBusy as err:
@@ -5156,7 +5348,8 @@ def make_app(client=None, data_dir=None, char_root=None):
                                     body.get("context", ""), body.get("colour", ""), creating=True,
                                     sandbox_on=(bool(body["sandbox"]) if ("sandbox" in body and user["is_admin"]) else None),
                                     profile=body.get("profile"), example_messages=body.get("examples"),
-                                    author_note=body.get("author_note"), relationship_settings=body.get("relationship"))
+                                    author_note=body.get("author_note"), relationship_settings=body.get("relationship"),
+                                    birthday=body.get("birthday"))
             editor.record_creator(editor.folder_of(st.char_root, str(body.get("name", ""))), user["username"])
         except editor.EditorError as err:
             raise HTTPException(400, str(err))
@@ -5180,7 +5373,8 @@ def make_app(client=None, data_dir=None, char_root=None):
                                     body.get("context", ""), body.get("colour", ""), creating=False,
                                     sandbox_on=(bool(body["sandbox"]) if ("sandbox" in body and user["is_admin"]) else None),
                                     profile=body.get("profile"), example_messages=body.get("examples"),
-                                    author_note=body.get("author_note"), relationship_settings=body.get("relationship"))
+                                    author_note=body.get("author_note"), relationship_settings=body.get("relationship"),
+                                    birthday=body.get("birthday"))
         except editor.EditorError as err:
             raise HTTPException(400, str(err))
         with st.slots_lock:
@@ -5253,8 +5447,14 @@ def make_app(client=None, data_dir=None, char_root=None):
 
     @app.get("/api/version")
     def server_version():
-        # Public on purpose: the terminal client reads it before it logs in.
-        return {"version": APP_VERSION}
+        # Public on purpose: the terminal client reads it before it logs in. client_sha256 is the hash of the
+        # client file this server would hand out, so a client that downloads an update can check it arrived whole.
+        client_file = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "client", "miso_remote.py")
+        digest = None
+        if os.path.isfile(client_file):
+            with open(client_file, "rb") as f:
+                digest = hashlib.sha256(f.read()).hexdigest()
+        return {"version": APP_VERSION, "client_sha256": digest}
 
     @app.get("/api/client/miso_remote.py")
     def terminal_client_download(request: Request):
@@ -5669,12 +5869,28 @@ def make_app(client=None, data_dir=None, char_root=None):
                 if not isinstance(val, int) or isinstance(val, bool) or not 1 <= val <= 10**12:
                     raise HTTPException(400, f"{tier} monthly tokens must be a whole number from 1 to 1,000,000,000,000.")
                 new[tier]["monthly_tokens"] = val
-            for key in ("daily_pct", "weekly_pct"):
-                if key in cfg:
-                    val = cfg[key]
-                    if not isinstance(val, int) or isinstance(val, bool) or not 1 <= val <= 100:
-                        raise HTTPException(400, f"{tier} {key.split('_')[0]} share must be a whole number from 1 to 100.")
-                    new[tier][key] = val
+            if "daily_tokens" in cfg:
+                val = cfg["daily_tokens"]
+                if val is not None and (not isinstance(val, int) or isinstance(val, bool) or not 1 <= val <= 10**12):
+                    raise HTTPException(400, f"{tier} daily tokens must be a whole number from 1 to 1,000,000,000,000, or empty.")
+                new[tier]["daily_tokens"] = val
+            elif "daily_pct" in cfg:
+                val = cfg["daily_pct"]
+                if not isinstance(val, int) or isinstance(val, bool) or not 1 <= val <= 100:
+                    raise HTTPException(400, f"{tier} daily share must be a whole number from 1 to 100.")
+                new[tier]["daily_pct"] = val
+                new[tier]["daily_tokens"] = None
+            if "weekly_tokens" in cfg:
+                val = cfg["weekly_tokens"]
+                if val is not None and (not isinstance(val, int) or isinstance(val, bool) or not 1 <= val <= 10**12):
+                    raise HTTPException(400, f"{tier} weekly tokens must be a whole number from 1 to 1,000,000,000,000, or empty.")
+                new[tier]["weekly_tokens"] = val
+            elif "weekly_pct" in cfg:
+                val = cfg["weekly_pct"]
+                if not isinstance(val, int) or isinstance(val, bool) or not 1 <= val <= 100:
+                    raise HTTPException(400, f"{tier} weekly share must be a whole number from 1 to 100.")
+                new[tier]["weekly_pct"] = val
+                new[tier]["weekly_tokens"] = None
             if "providers" in cfg:
                 if not isinstance(cfg["providers"], list) or any(p not in PROVIDER_ALL for p in cfg["providers"]):
                     raise HTTPException(400, f"{tier} providers must come from {', '.join(PROVIDER_ALL)}.")
@@ -5697,6 +5913,16 @@ def make_app(client=None, data_dir=None, char_root=None):
                 raise HTTPException(400, f"Unknown setting: {key}")
             if key == "dream_every_days" and not (isinstance(val, int) and 1 <= val <= 30):
                 raise HTTPException(400, "Dreams can run every 1 to 30 days.")
+            if key == "decision_model":
+                # Empty turns the decision model off (the keyword rules decide); otherwise a model id, kept to plain characters.
+                if not isinstance(val, str) or len(val) > 100 or not re.fullmatch(r"[A-Za-z0-9._:/\-]*", val):
+                    raise HTTPException(400, "The decision model must be a model name with no spaces, or empty.")
+                continue
+            if key == "writer_model":
+                # Empty keeps the fixed Gemini list; an opencode model (for example opencode/beam-free) runs the writers on opencode.
+                if not isinstance(val, str) or len(val) > 100 or not re.fullmatch(r"[A-Za-z0-9._:/\-]*", val):
+                    raise HTTPException(400, "The writer model must be a model name with no spaces, or empty.")
+                continue
             if key == "budget_webhook_url":
                 # Empty turns the webhook off; anything else must be a web address.
                 if not isinstance(val, str) or len(val) > 500 or (val and not val.startswith(("http://", "https://"))):
@@ -5712,9 +5938,35 @@ def make_app(client=None, data_dir=None, char_root=None):
         hi = int(body.get("reply_max_tokens", store.get_setting("reply_max_tokens")))
         if not 10 <= lo <= hi <= 4000:
             raise HTTPException(400, "Reply length must be between 10 and 4000 tokens, and the shortest cannot be longer than the longest.")
+        changed_decision = "decision_model" in body and body["decision_model"] != store.get_setting("decision_model")
         for key, val in body.items():
             store.set_setting(key, ("1" if val else "0") if key in SWITCHES else val)
+        if changed_decision:
+            decision.STATE.worked()   # a new model starts with a clean health record
+            # The emotion instruction is in each open chat's system prompt, so the open chats are rebuilt on their next message.
+            with st.slots_lock:
+                st.slots.clear()
         return store.all_settings()
+
+    @app.get("/api/admin/decision/status")
+    def admin_decision_status(request: Request):
+        # Whether the decision model is working, and when it was last found down.
+        require(request, admin=True)
+        return {"model": st.store.get_setting("decision_model") or "", **decision.STATE.status()}
+
+    @app.post("/api/admin/decision/test")
+    async def admin_decision_test(request: Request):
+        # Runs the fixed decision cases against a model and reports the time taken and how often the answers were right.
+        # The model is the one typed here, or else the one set in the admin settings. Nothing is saved.
+        _csrf(request)
+        require(request, admin=True)
+        body = _read_body(await request.json())
+        model = str(body.get("model") or st.store.get_setting("decision_model") or "").strip()
+        if not model or not re.fullmatch(r"[A-Za-z0-9._:/\-]{1,100}", model):
+            raise HTTPException(400, "Type a model name to test, or set the decision model first.")
+        report = await run_in_threadpool(decision_tests.run, decision_call(st.client, model))
+        report["model"] = model
+        return report
 
     @app.post("/api/admin/minigames")
     async def admin_minigames_set(request: Request):
@@ -6128,7 +6380,8 @@ def make_app(client=None, data_dir=None, char_root=None):
         def work():
             return draft.draft_character(llm_backends.with_usage(st.client, _system_sink(st)), text,
                                          on_call=lambda model: _count_system_call(st, model),
-                                         gate=st.profile_gate, wait_timeout=30, priority=True)
+                                         gate=st.profile_gate, wait_timeout=30, priority=True,
+                                         models=_writer_models(st))
         try:
             result = await run_in_threadpool(work)
         except profiles.ProfileBusy as err:
@@ -6283,6 +6536,15 @@ def make_app(client=None, data_dir=None, char_root=None):
         name, _is_group = _resolve_profile(st, character, user)
         row = st.store.dream_get(user["id"], name) or {}
         return _dream_view(st, user["id"], name, row)
+
+    @app.get("/api/dreams/graph")
+    def dream_graph(request: Request, character: str):
+        # The character's memory graph for the dream page: its memory bank facts, automatic palace entries, events and
+        # the links the dreams wrote between them. Read only; no model call.
+        user = require(request)
+        name, _is_group = _resolve_profile(st, character, user)
+        folder = os.path.join(st.data_dir, "users", str(user["id"]), name)
+        return memgraph.read(branches.active_dir(folder), folder)
 
     @app.post("/api/dreams")
     async def dream_set(request: Request):

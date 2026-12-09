@@ -203,7 +203,10 @@ CREATE TABLE IF NOT EXISTS favourites (
 
 # Tiers: a monthly token cap per account (Pacific month). Admin accounts have no tier and no cap.
 TIERS = ("free", "lite", "standard", "pro")
-TIER_MONTHLY_TOKENS = {"free": 1_000_000, "lite": 10_000_000, "standard": 20_000_000, "pro": 100_000_000}
+TIER_MONTHLY_TOKENS = {"free": 1_000_000, "lite": 5_000_000, "standard": 15_000_000, "pro": 50_000_000}
+# Daily and weekly caps in tokens. None means the share of the monthly cap (DEFAULT_DAILY_PCT or DEFAULT_WEEKLY_PCT) applies.
+TIER_DAILY_TOKENS = {"free": None, "lite": 400_000, "standard": 1_000_000, "pro": 5_000_000}
+TIER_WEEKLY_TOKENS = {"free": 300_000, "lite": 1_250_000, "standard": 4_000_000, "pro": 15_000_000}
 
 DEFAULT_SETTINGS = {
     "char_messages_backfilled_v2": "0",
@@ -230,6 +233,8 @@ DEFAULT_SETTINGS = {
     "memory_policy_enabled": "0", # learned memory retention: score self-written memories by outcome, 1 on, 0 off
     "offscreen_enabled": "0",    # off-screen life: a daily director writes what characters did between sessions, 1 on, 0 off
     "offscreen_daily_cap": "20", # most model calls the off-screen director may make across the server each day
+    "writer_model": "",          # model for the profile and character-draft writers; empty = the fixed Gemini list (profiles.GEN_MODELS)
+    "decision_model": "",        # the admin's decision model for one-to-one chats (emotion and exchange steps); empty = keyword rules
     "budget_webhook_url": "",    # where budget alerts (80% and 100% of a window) are posted as JSON; empty = off
     "credits_auto_accept": "0",  # 1 = credit top-up requests are approved automatically
     "minigames_enabled": "0",    # mini-games between the user and a character: 1 on, 0 off
@@ -956,6 +961,22 @@ class Store:
 
     def mood_rows(self):
         return self._run("SELECT * FROM moods", fetch="all")
+
+    # One account's rows for the debug export: relationship values, schedules, usage and preferences. Only this
+    # account's rows are read; login, session, audit and secret data are never part of it.
+    def debug_rows(self, user_id):
+        def rows(sql):
+            return [dict(r) for r in (self._run(sql, (user_id,), fetch="all") or [])]
+        return {
+            "moods": rows("SELECT * FROM moods WHERE user_id = ?"),
+            "attitudes": rows("SELECT * FROM attitudes WHERE user_id = ?"),
+            "dreams": rows("SELECT * FROM dreams WHERE user_id = ?"),
+            "directors": rows("SELECT * FROM directors WHERE user_id = ?"),
+            "usage_daily": rows("SELECT * FROM usage_daily WHERE user_id = ?"),
+            "usage_models": rows("SELECT * FROM usage_models WHERE user_id = ?"),
+            "prefs": [{"key": r["key"], "value": r["value"]} for r in
+                      (self._run("SELECT key, value FROM prefs WHERE user_id = ?", (user_id,), fetch="all") or [])],
+        }
 
     # Attitude: one row per account and character. The row is written whole through attitude_save.
     ATTITUDE_FIELDS = ("affection", "trust", "level", "exchanges", "since_bond", "last_fired")

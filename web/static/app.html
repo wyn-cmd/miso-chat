@@ -127,6 +127,9 @@
             <span class="row"><input id="edColourText" placeholder="#c0392b" maxlength="7"><input id="edColour" type="color" aria-label="Colour picker"></span>
           </label>
         </div>
+        <label class="grow">Birthday (MM-DD, or YYYY-MM-DD if the year is known)
+          <span class="row"><input id="edBirthday" placeholder="03-14" maxlength="10"><span id="edStarSign" class="muted"></span></span>
+        </label>
         <label class="check-row"><input id="edSandbox" type="checkbox"> Give this character a private sandbox: a folder of notes and files it can keep and manage. Off by default.</label>
         <fieldset class="profile-fields">
           <legend>Profile card: what users see on the home page</legend>
@@ -674,6 +677,7 @@
         <p id="dreamEvery" class="muted"></p>
         <p id="dreamLast" class="muted"></p>
         <p><button id="dreamBubblesBtn" class="ghost small" type="button">See what it dreamed</button></p>
+        <p><button id="dreamGraphBtn" class="ghost small" type="button">See its memory graph</button></p>
       </section>
       <section class="set-panel" data-panel="offscreen" data-title="Off-screen life" hidden>
         <p class="muted needs-char">Open a character to set its off-screen life.</p>
@@ -758,7 +762,7 @@
         </div>
         <p id="winNote" class="muted"></p>
         <div class="sheet-row slider-row"><label for="replySlider">Reply length (tokens) <span id="replyVal" class="muted"></span></label>
-          <span class="slider-ctl"><input id="replySlider" type="range" step="10" aria-label="Reply length target in tokens"><button id="replyReset" class="ghost small" type="button">No target</button></span>
+          <span class="slider-ctl"><input id="replySlider" type="range" step="10" aria-label="Reply length target in tokens"><button id="replyReset" class="ghost small" type="button">Default</button></span>
         </div>
         <p id="replyNote" class="muted"></p>
         <div class="sheet-row"><span>Clip older messages</span>
@@ -776,6 +780,10 @@
         <div class="sheet-row"><span>Export this chat</span>
           <span class="slider-ctl"><button id="exportMd" class="ghost small" type="button">Markdown</button><button id="exportTxt" class="ghost small" type="button">Text</button><button id="exportJson" class="ghost small" type="button">JSON</button><button id="exportEpub" class="ghost small" type="button">EPUB</button><button id="exportPdf" class="ghost small" type="button">PDF</button></span>
         </div>
+        <div class="sheet-row"><span>Debug export (all your chats)</span>
+          <span class="slider-ctl"><button id="exportDebug" class="ghost small" type="button">Download debug zip</button></span>
+        </div>
+        <p class="muted">For reporting a problem with speed, cost or behaviour. It holds every chat's messages, memories, mind palace, tensions and relationship values, plus your character cards, so read it before you share it. It has no keys, passwords or login data.</p>
       </section>
       <section class="set-panel" data-panel="client" hidden>
         <div class="sheet-row"><span>Terminal client</span><a href="/api/client/miso_remote.py" download>Download</a></div>
@@ -809,7 +817,7 @@
       <legend>Automatic entries</legend>
       <label class="inline"><input id="palAutoOn" type="checkbox"> Let the character add and correct entries from the chat</label>
       <label class="inline">Check every <input id="palAutoEvery" type="number" min="1" max="10" step="1"> turns</label>
-      <label class="inline">Keep up to <input id="palAutoLimit" type="number" min="1" max="60" step="1"> automatic entries</label>
+      <label class="inline" id="palAutoLimitRow" hidden>Keep up to <input id="palAutoLimit" type="number" min="2" max="20" step="1"> automatic entries</label>
       <p class="muted">Each check suggests up to three entries and keeps the one whose keys come up most in the last 30 messages. When the limit is reached, the character chooses an automatic entry to replace. It can also correct an automatic entry when the chat changes it. Your own entries are never changed. Automatic entries are marked, and you can edit or remove them like any other.</p>
     </fieldset>
     <div id="palList" class="palace-list"></div>
@@ -881,6 +889,18 @@
     <div class="dlg-actions">
       <span class="grow"></span>
       <button id="dreamBubblesClose" class="ghost" type="button">Close</button>
+    </div>
+  </dialog>
+  <dialog id="dreamGraphDlg" class="dlg dream-graph-dlg" aria-labelledby="dreamGraphTitle">
+    <h2 id="dreamGraphTitle">Memory graph</h2>
+    <p class="muted">What this character remembers, and how the dreams linked it. Drag a point to move it, and hover to read it.</p>
+    <div id="dreamGraphLegend" class="dream-graph-legend"></div>
+    <canvas id="dreamGraphCanvas" class="dream-graph-canvas" role="img" aria-label="Memory graph"></canvas>
+    <p id="dreamGraphDetail" class="muted" role="status"></p>
+    <p id="dreamGraphEmpty" class="muted" hidden>Nothing is remembered yet. Chats and dreams add to this as they go.</p>
+    <div class="dlg-actions">
+      <span class="grow"></span>
+      <button id="dreamGraphClose" class="ghost" type="button">Close</button>
     </div>
   </dialog>
   <dialog id="dreamItemDlg" class="dlg dream-item-dlg" aria-labelledby="dreamItemKind">
@@ -958,6 +978,7 @@
   <script src="/static/markdown.js"></script>
   <script src="/static/tts.js"></script>
   <script src="/static/app.js"></script>
+  <script src="/static/memgraph.js"></script>
   <script src="/static/palace_audit.js"></script>
   <script src="/static/security.js"></script>
 </body>

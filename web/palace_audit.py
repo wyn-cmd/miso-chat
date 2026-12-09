@@ -251,6 +251,7 @@ def audit(pdir, entries, lore=(), now=None):
             "preview": entry["content"][:120],
             "enabled": entry["enabled"],
             "constant": entry["constant"],
+            "auto": entry.get("auto") is True,
             "flags": flags,
             "core": rec["core"],
             "hits": rec["hits"],

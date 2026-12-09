@@ -16,6 +16,11 @@
   --char-active-bg:color-mix(in srgb, var(--accent) 9%, #030509); --char-active-line:rgba(233,239,249,.92);
   --error:#ff8a8a; --on-accent:#04121f; --em:#c3cde0;
   --radius:16px; --radius-sm:10px; --shadow:0 18px 45px rgba(0,0,0,.45);
+  --graph-facts: var(--accent); --graph-relationships: var(--accent-2); --graph-locations: var(--accent-3);
+  --graph-plot: var(--error); --graph-secrets: var(--text-soft); --graph-connections: var(--ink);
+  --graph-palace: color-mix(in srgb, var(--accent) 55%, var(--accent-3));
+  --graph-event: color-mix(in srgb, var(--accent-2) 55%, var(--accent));
+  --graph-outlook: var(--muted); --graph-other: var(--line);
   --font-sans:"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono:"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
@@ -112,12 +117,13 @@ a { color:var(--accent); }
 .speaker { font-size:11px; font-weight:700; color:var(--muted); margin-bottom:2px; }
 /* A face beside the speaker: the character's emotion picture when it has one, its icon in a group chat,
    and a small emoticon when an emotion has no picture. */
+/* The face is the same height as the name badge (one 18px line), on desktop and phone alike. */
 .speaker-row { display:flex; align-items:center; gap:6px; margin-bottom:2px; }
-.speaker-row .speaker { margin-bottom:0; }
-.speaker-face { width:28px; height:28px; border-radius:50%; object-fit:cover; flex:none;
-  background:rgba(128,128,128,.15); }
-.speaker-emote { font-size:12px; opacity:.75; letter-spacing:.02em; white-space:nowrap; }
-@media (max-width:600px) { .speaker-face { width:24px; height:24px; } }
+.speaker-row .speaker { margin-bottom:0; line-height:18px; }
+/* The face takes the top bar icon's shape (.char-icon, set in the markup) and size, so it matches the header icon. */
+.speaker-face { object-fit:cover; flex:none; background:rgba(128,128,128,.15); }
+.speaker-face.char-icon { width:34px; height:34px; }
+.speaker-emote { font-size:12px; line-height:18px; opacity:.75; letter-spacing:.02em; white-space:nowrap; }
 /* A spoken line inside a novel's prose, with the speaker's face and name above it. */
 .novel-line { margin:10px 0 12px; }
 .novel-line .speaker-row { margin-bottom:3px; }
@@ -253,6 +259,8 @@ body { --chat-size: 15px; }
 /* badge mode (default): a coloured name pill and a coloured edge on the bubble */
 .bubble-badge .line.coloured { border-left: 3px solid var(--speaker); }
 .bubble-badge .line.coloured .speaker { display: inline-block; background: var(--speaker); color: var(--speaker-text); padding: 1px 7px; border-radius: 999px; margin-bottom: 4px; opacity: 1; }
+/* In a row with the face, the badge sits on the centre line rather than lifted by the margin above. */
+.bubble-badge .line.coloured .speaker-row .speaker { margin-bottom: 0; }
 
 /* bubble mode: the whole bubble takes the colour, washed toward the page; text is picked against that wash
    (--speaker-text2, black on pale tints) while the solid badge keeps the raw colour's --speaker-text */
@@ -406,6 +414,7 @@ input.budget { width: 84px; margin-right: 4px; }
   .sidebar h2 { margin: 12px 4px 4px; }
   .char-item { padding: 5px 8px; font-size: 14px; gap: 6px; }
   .char-icon { width: 26px; height: 26px; }
+  .speaker-face.char-icon { width: 24px; height: 24px; }   /* the phone chat bar icon is 24px */
 }
 
 /* ---- phone settings sheet. The chat bar's first row keeps the icon, title and undo; the second row has the usage line
@@ -1167,3 +1176,23 @@ body.page-art .ambient-page { display: none; }
 .doc-candidate input { margin-right: 8px; vertical-align: -2px; }
 .doc-candidate .doc-title { font-weight: 600; margin-right: 6px; }
 .doc-candidate .doc-text { color: var(--muted); }
+
+/* Birthdays: the candle beside a character on its day, the confetti, and the note it opens. */
+.birthday-candle { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 24px; height: 24px; margin-left: 4px; border-radius: 50%; color: #d9a441; cursor: pointer; }
+.birthday-candle svg { width: 17px; height: 17px; }
+.birthday-candle:hover { transform: scale(1.12); }
+.birthday-candle:focus-visible { outline: 2px solid #f5b041; outline-offset: 2px; }
+.confetti-canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 9000; }
+.birthday-dlg { max-width: min(92vw, 380px); border: 1px solid var(--line); border-radius: 14px; padding: 20px 22px; background: var(--surface); color: var(--text); }
+.birthday-dlg::backdrop { background: rgba(0, 0, 0, 0.35); }
+.birthday-dlg h2 { margin: 0 0 8px; font-size: 1.2rem; }
+.birthday-dlg p { margin: 0 0 8px; }
+.birthday-dlg ul { margin: 6px 0 14px; padding-left: 1.2em; }
+@media (prefers-reduced-motion: reduce) { .birthday-candle:hover { transform: none; } }
+
+/* memory graph (dream page): the canvas, its legend and the colour keys */
+.dream-graph-dlg { width: min(720px, calc(100vw - 32px)); }
+.dream-graph-canvas { display: block; width: 100%; height: 420px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); touch-action: none; }
+.dream-graph-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 8px 0; font-size: 13px; color: var(--text-soft); }
+.dream-graph-key { display: inline-flex; align-items: center; gap: 6px; }
+.dream-graph-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }

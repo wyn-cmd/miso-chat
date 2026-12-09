@@ -56,6 +56,7 @@ function applyFont(name) {
 // Bubble colours: each character's colour from character.md. Shown as a badge around the name, or
 // as the whole bubble (per browser). Text switches black or white by the colour's brightness.
 let colorMap = {};        // name -> "#rrggbb"
+let birthdayMap = {};      // name -> {text, sign} for characters whose card gives a birthday
 let iconSet = new Set(); // characters that have an icon.png/jpg/webp on the server
 let bgIds = {};   // solo character -> ids of its backgrounds on the server
 let expressionsByName = {};   // character -> {images: [emotions], emoticons, default}, when its emotion pictures are on
@@ -223,14 +224,11 @@ function renderUsage() {
   short.className = "u-short";
   short.textContent = tr("{used}/{cap} req · {tokens} tok", { used: u.requests_today, cap: u.request_cap, tokens: fmt.format(u.tokens_today) });
   usage.append(long, short);
-  // token bar shows the window closest to its limit, the one that will block first; hidden for admins with no limits
+  // token bar shows the daily budget; hidden for accounts with no daily limit (admins with no limits, or a tier with none)
   const meter = $("tokenBar");
   const tv = u.token_budgets;
-  let tight = null;
-  for (const [kind, title] of TOKEN_WINDOWS) {
-    const w = tv && tv[kind];
-    if (w && (!tight || windowShare(w) > windowShare(tight.w))) tight = { kind, title, w };
-  }
+  const daily = tv && tv.daily;
+  const tight = daily ? { kind: "daily", title: "Daily", w: daily } : null;
   meter.hidden = !tight;
   meter.classList.toggle("warn", !!tight && windowShare(tight.w) >= BUDGET_WARN_SHARE);
   if (tight) {
@@ -408,7 +406,7 @@ function novelLine(name, emotion, rest) {
   const head = el("div", null, "speaker-row");
   const face = faceFor(name, emotion, true);
   if (face) {
-    const img = el("img", "speaker-face");
+    const img = el("img", null, "speaker-face char-icon");
     img.alt = "";
     img.src = face;
     head.appendChild(img);
@@ -469,7 +467,7 @@ function addLine(speaker, text, cls, time, emotion, host) {
     if (face || emote) {
       const row = el("div", null, "speaker-row");
       if (face) {
-        const img = el("img", "speaker-face");
+        const img = el("img", null, "speaker-face char-icon");
         img.alt = "";
         img.src = face;
         row.appendChild(img);
@@ -551,6 +549,7 @@ function setChatHeader(name) {
   const title = $("chatTitle");
   if (title) title.textContent = name;
   const icon = $("chatIcon");
+  document.querySelectorAll(".chat-candle").forEach((node) => node.remove());
   if (!icon) return;   // an older cached page has no icon element; the chat must still load without it
   icon.textContent = "";
   icon.style.background = "";
@@ -563,6 +562,11 @@ function setChatHeader(name) {
     icon.appendChild(img);
   } else {
     icon.appendChild(faceIcon(colorMap[name]));
+  }
+  const candle = candleButton(name, birthdayMap[name]);   // beside the header icon on the character's birthday
+  if (candle) {
+    candle.classList.add("chat-candle");
+    icon.insertAdjacentElement("afterend", candle);
   }
 }
 
@@ -839,6 +843,27 @@ $("exportTxt").addEventListener("click", () => exportChat("txt"));
 $("exportJson").addEventListener("click", () => exportChat("json"));
 $("exportEpub").addEventListener("click", () => exportChat("epub"));
 $("exportPdf").addEventListener("click", () => exportChat("pdf"));
+$("exportDebug").addEventListener("click", () => exportDebug());
+
+// The debug zip for every chat on this account. It needs no open chat, and it is only read on the server.
+async function exportDebug() {
+  $("charMsg").textContent = "";
+  try {
+    const r = await fetch("/api/debug-export", { credentials: "same-origin" });
+    if (!r.ok) throw new Error("Debug export failed (" + r.status + ").");
+    const blob = await r.blob();
+    const named = /filename="([^"]+)"/.exec(r.headers.get("Content-Disposition") || "");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = named ? named[1] : "miso-debug.zip";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  } catch (err) {
+    $("charMsg").textContent = err.message;
+  }
+}
 
 // Regenerate and swipe. The last exchange's reply can be written again; saved alternatives are shown with ◀ ▶.
 function removeTurnTools() {
@@ -1038,6 +1063,8 @@ function charButton(name) {
   b.disabled = busy;
   if (colorMap[name]) b.style.setProperty("--dot", colorMap[name]);
   b.appendChild(iconFor(name));
+  const candle = candleButton(name, birthdayMap[name]);   // only on the character's birthday
+  if (candle) b.appendChild(candle);
   const label = el("span", null, "char-label");
   label.appendChild(el("span", name, "char-name"));
   const badge = marriedBadge(name);
@@ -1337,17 +1364,18 @@ $("profileBg").addEventListener("change", (e) => { const file = e.target.files[0
 $("profilePicRemove").addEventListener("click", () => removeProfileImage("avatar"));
 $("profileBgRemove").addEventListener("click", () => removeProfileImage("background"));
 
-// The reply length target. The server keeps it inside the admin range; null means no target.
+// The reply length target. The server always sends a number: the account's own choice, or the default until it picks one.
+// The Default button clears the choice, which returns the account to the default.
 function renderReplyLength() {
   const [lo, hi] = (me && me.reply_length_bounds) || [50, 1000];
   const s = $("replySlider");
-  const v = me ? me.reply_length : null;
+  const v = me && me.reply_length != null ? me.reply_length : 160;
   s.min = lo;
   s.max = hi;
-  s.value = v == null ? lo : v;
-  $("replyVal").textContent = v == null ? tr("(no target)") : tr("{n} tokens", { n: v });
-  $("replyReset").disabled = v == null;
-  $("replyNote").textContent = tr("An aim for how long each reply should be, in tokens, not counting reasoning. The model is guided, not cut off. The server admin sets the range: {lo} to {hi} tokens.", { lo: lo, hi: hi });
+  s.value = v;
+  $("replyVal").textContent = tr("{n} tokens", { n: v });
+  $("replyReset").disabled = false;
+  $("replyNote").textContent = tr("An aim for how long each reply should be, in tokens, not counting reasoning. The model is guided, not cut off. The default is 160 tokens. The server admin sets the range: {lo} to {hi} tokens.", { lo: lo, hi: hi });
 }
 
 // Background brightness and bubble opacity: dragging previews at once, release saves to the account.
@@ -1484,6 +1512,7 @@ function markActive() {
 async function loadCharacters(choose = true) {
   const data = await api("GET", "/api/characters");
   colorMap = data.colors || {};
+  birthdayMap = data.birthdays || {};
   iconSet = new Set(data.icons || []);
   bgIds = data.bg_ids || {};
   expressionsByName = data.expressions || {};
@@ -1803,7 +1832,7 @@ async function sendMessage(text) {
   const mine = me && me.persona ? me.persona.name : "You";
   const mineBox = addLine(mine, text, "mine", new Date().toISOString());
   if (me && me.persona) colourLine(mineBox, me.persona.name);
-  await streamTurn("/api/chat", { character: who, message: text }, who);
+  await streamTurn("/api/chat", { character: who, message: text, today: localToday() }, who);
   // The sidebar ranks solo characters by recent activity, so refresh only when this chat's place there can change.
   if (who === current && soloNames.includes(who)) {
     const first = $("charList").querySelector(".char-item");
@@ -1926,6 +1955,48 @@ $("visionInsert").addEventListener("click", () => {
 });
 $("sceneBtn").addEventListener("click", generateScene);
 
+// The reader's own date as YYYY-MM-DD, so the server knows when a character's birthday is today for the reader.
+function localToday() {
+  const d = new Date();
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+}
+
+// The line each speaker's last finished reply was drawn on, and any emotion that came before its line was drawn.
+// The decision model's emotion arrives after the reply, so it may land on a line that is already in the log.
+const lastLineBySpeaker = new Map();
+const pendingFace = new Map();
+
+// Redraws the speaker's face on a finished line once its emotion is known. The name stays where it is.
+// The emotion tag the model puts at the start of a reply, as the server strips it from the saved reply. While a stream
+// arrives, the tag is taken off the front, and nothing is shown while a tag that has not finished is still arriving.
+const EMOTION_TAG_START = /^\s*\[\[\s*(?:[^\]|\n]+\|)?\s*[a-z]+\s*\]{2,}\s*/i;
+function visibleReply(text) {
+  const m = EMOTION_TAG_START.exec(text || "");
+  if (m) return text.slice(m[0].length);
+  const head = String(text || "").trimStart();
+  if (head === "[" || (head.startsWith("[[") && !head.includes("]]"))) return "";
+  return text || "";
+}
+
+function setLineFace(box, speaker, emotion) {
+  const name = box.querySelector(".speaker");
+  const face = speakerFaceUrl(speaker, emotion);
+  const emote = speakerEmote(speaker, emotion);
+  if (!name || (!face && !emote)) return;
+  const row = el("div", null, "speaker-row");
+  if (face) {
+    const img = el("img", null, "speaker-face char-icon");
+    img.alt = "";
+    img.src = face;
+    row.appendChild(img);
+  }
+  row.appendChild(name);
+  if (emote) row.appendChild(el("span", emote, "speaker-emote"));
+  const old = box.querySelector(".speaker-row");
+  if (old) old.replaceWith(row);
+  else box.insertBefore(row, box.firstChild);
+}
+
 // Stream one turn (a new message, or a regenerated reply) into the log, then reload the saved chat.
 async function streamTurn(path, body, who) {  setBusy(true);
   $("chatErr").textContent = "";
@@ -1963,7 +2034,13 @@ async function streamTurn(path, body, who) {  setBusy(true);
   let commandReload = null;
   try {
     await streamChat(body, {
-      delta(p) { if (who === current) show(p.speaker, p.text); },
+      emotion(p) {
+        // The emotion of a reply that is already drawn: its face goes on that reply's line.
+        const box = lastLineBySpeaker.get(p.speaker);
+        if (box) setLineFace(box, p.speaker, p.emotion);
+        else pendingFace.set(p.speaker, p.emotion);
+      },
+      delta(p) { if (who === current) show(p.speaker, visibleReply(p.text)); },
       thinking(p) {
         if (who !== current) return;
         dropThinking();
@@ -1979,6 +2056,11 @@ async function streamTurn(path, body, who) {  setBusy(true);
           if (who !== current) return;
           for (const r of data.replies) {
             const box = addLine(r.speaker, r.text, "theirs", new Date().toISOString(), r.emotion);
+            lastLineBySpeaker.set(r.speaker, box);
+            if (pendingFace.has(r.speaker)) {
+              setLineFace(box, r.speaker, pendingFace.get(r.speaker));
+              pendingFace.delete(r.speaker);
+            }
             if (r.thinking) setThinking(box, r.thinking);
             if (window.ttsAutoSpeak) window.ttsAutoSpeak(box, r.speaker);
           }
@@ -2218,6 +2300,18 @@ function openRequestedEditor() {
 }
 
 $("chatForm").addEventListener("submit", send);
+
+// The Mind Palace dialog lives in editor.js, which loads on first use (like the character editor). Until then the Open
+// button in settings loads it, then opens the dialog.
+$("palaceOpen").addEventListener("click", () => {
+  if (typeof openMyPalace === "function") { openMyPalace(); return; }
+  const btn = $("palaceOpen");
+  btn.disabled = true;
+  loadScript("/static/editor.js")
+    .then(() => openMyPalace())
+    .catch((err) => { $("chatErr").textContent = err.message; })
+    .finally(() => { btn.disabled = false; });
+});
 
 async function refreshMe() {
   try { me = await api("GET", "/api/me"); renderUsage(); } catch (err) { /* the usage bar keeps its last values */ }

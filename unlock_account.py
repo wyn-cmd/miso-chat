@@ -5,7 +5,7 @@ import sys
 from dotenv_loader import load_dotenv
 from web.store import Store
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.environ.get("MISO_STATE_DIR") or os.path.dirname(os.path.abspath(__file__))   # same state folder as the server
 load_dotenv(os.path.join(ROOT, ".env"))
 DATA_DIR = os.environ.get("MISO_DATA_DIR") or os.environ.get("ROLEPLAY_DATA_DIR") or os.path.join(ROOT, "data")
 

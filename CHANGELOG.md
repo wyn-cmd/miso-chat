@@ -2,6 +2,82 @@
 
 Notable changes to Miso Chat, newest first. Version numbers follow MAJOR.MINOR.PATCH. The current version is in `VERSION`.
 
+## 1.8.0 - 2026-12-09
+
+A server image, compose files and a GitHub workflow for publishing the image to ghcr.io. It also carries the 1.7.2, 1.7.3 and 1.7.4 changes, which were not published in those releases.
+
+### Added
+- A Dockerfile and two compose files for running the server in a container. State lives in /state, and the container runs as uid 10001.
+- An https compose file that adds Caddy and turns the secure login cookie on.
+- docs/DOCKER.md and a Docker section in README.md.
+- A docker workflow that checks the image on a tag push, then publishes amd64 and arm64 to ghcr.io/wyn-cmd/miso-chat.
+- MISO_STATE_DIR moves .env, the character folders and the settings files out of the code folder. MISO_TRUSTED_PROXIES names the proxies whose X-Forwarded-For the server trusts.
+- A test for how the server picks the visitor address with and without a trusted proxy.
+
+### Changed
+- The 1.7.2 decision model and character birthdays, the 1.7.3 writer model and memory graph, and the 1.7.4 character-creation fixes are part of this release.
+
+### Fixed
+- Terminal client: /character-create can create a character with a colour, start one from scratch, and run inside a chat.
+
+### Known issues
+- The image has not been checked against real Docker or a public certificate. Confirm the recorded visitor address on real Docker too.
+- The first package published to ghcr.io is private. Make it public in the package settings before telling users to pull it.
+- The 1.7.2, 1.7.3 and 1.7.4 known issues still apply.
+
+## 1.7.4 - 2026-11-20
+
+Fixed:
+- Terminal client: /character-create could not create any character. The server needs a hex colour and the wizard did not send one.
+- The wizard's review screen has a Colour row (11). It starts from the card's own Colour line, or #808080, and is sent when the character is created.
+- Terminal client: a character can be made from scratch with no file (option 4 in /character-create). The card, context, author's note and summary take several typed lines. Type \n for a new line, and an empty line ends the field. The wizard's fields take the arrow keys, Home and End, Backspace and Delete, and paste, as the chat does. The web wizard already had this under Start from scratch.
+- Terminal client: /character-create works inside a chat. It was sent to the character as a message. A character made there opens straight away, and /help inside a chat lists the command.
+
+Known issues:
+- The wizard's draft option (1) needs a model key and is not checked end to end in this release.
+
+## 1.7.3 - 2026-11-19
+
+Added:
+- Writer model (admin setting): runs the character profile and character-draft writers on a chosen model, such as opencode/beam-free. Empty keeps the Gemini list.
+- Memory graph on the dream page: the character's memory bank facts, automatic palace entries, events and the links dreams wrote between them. Read only.
+- opencode: a persistent local server is reused across calls and restarted if it stops, with the CLI as fallback. A model out of quota moves to the next free opencode model.
+- opencode: background work (memory save, dreams, profile) runs on the chat's opencode model first, then other opencode models, before the Gemini chain.
+- Terminal client: the time and request count line prints after the reply closes.
+
+Changed:
+- Automatic Mind Palace entries: 12 by default (was 10), and the limit can be set from 2 to 20 (was 1 to 10).
+- The decision call runs on its own thread with a 35-second timeout (was 45). A model that does not answer counts as down, and the chat uses the keyword rules.
+- An opencode reply attempt may wait up to 330 seconds without output before it is given up.
+- The token bar shows the daily budget only.
+- A failed memory save that writes the placeholder memory.md is logged as a warning.
+
+Fixed:
+- An emotion tag is always taken off the front of a reply, so no [[...]] shows, even when its word is not one of the character's emoticons.
+- A partial emotion tag no longer shows in the web chat while a reply streams.
+- The terminal client's prompt box face updates when the decision model sends an emotion.
+
+Known issues:
+- opencode streaming has not been checked against a live opencode server, because the free models were out of quota. If opencode sends whole replies only, chats on opencode show the reply at the end, as before.
+- Group chats: the terminal prompt box shows no face for a group.
+- The web chat stays busy until a decided emotion arrives.
+
+## 1.7.2 - 2026-11-18
+
+Added:
+- Decision model (admin setting): picks each reply's emotion and the affection, trust and mood affinity steps, with a fallback to the keyword rules.
+- Character birthdays and star signs, with a candle, confetti and a note on the birthday.
+- Terminal client: emoticon in the prompt box, live update, and an ask-first self-update.
+- opencode connector: runs the free opencode models through the local CLI with no sign-in. The prompt goes in an attached file, so long chats work on Windows too; failed models report the reason.
+
+Changed:
+- The emotion is decided after the reply and sent as its own event.
+- /api/version reports the terminal client's SHA-256.
+
+Known issues:
+- Group chats show no face in the terminal prompt box.
+- Decision calls have no timeout and are not counted against limits.
+
 ## 1.7.1 - 2026-11-15
 
 Built on 1.7.0, keeping the DeepSeek prompt stable across the turns that used to break it: a regenerate, a Mind Palace budget drop, a tension change, and a band crossing. The terminal client is 1.7.1. The server adds no tables or columns.

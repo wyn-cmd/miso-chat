@@ -18,14 +18,16 @@ MAX_RESOLVED = 30        # resolved tensions kept as a short history
 MAX_NEW = 4              # most TENSION lines one pass may add
 PROMPT_OPEN = 6          # open tensions shown in one turn's prompt
 FIELD_MAX = 240
-NEW_MESSAGES = 40        # most messages since the last pass that one pass reads
+NEW_MESSAGES = 120       # most messages since the last pass that one pass reads; a save runs a pass, so this covers a full save period
 MODES = ("off", "dream", "save")
 DEFAULT_MODE = "off"
 
 
 # An empty record, or the stored one with any missing parts filled in. covered is the history length already read.
 def empty():
-    return {"next": 0, "covered": 0, "items": []}
+    # shown: the open threads the system prompt lists, as they were at the last save. None for a record saved before
+    # this was kept, which is taken at the next load.
+    return {"next": 0, "covered": 0, "items": [], "shown": None}
 
 
 # Reads a character's tensions. A damaged file means an empty record, not a broken chat.
@@ -41,6 +43,8 @@ def load(path):
     record["next"] = int(data.get("next", 0) or 0)
     record["covered"] = int(data.get("covered", 0) or 0)
     record["items"] = [i for i in data.get("items", []) if _valid(i)]
+    if isinstance(data.get("shown"), list):
+        record["shown"] = [i for i in data["shown"] if _valid(i)]
     return record
 
 
@@ -124,7 +128,9 @@ def open_items(record):
 
 # The prompt for one dream or save pass: the open tensions with ids, and the recent messages to read. Messages are
 # passed in by the caller, already cut to the window it chose.
-def build_prompt(record, recent_lines):
+def build_prompt(record, recent_lines, in_context=False):
+    # in_context: the recent messages are already in the chat above this request (a save-time pass on the chat's cached
+    # prefix), so they are not sent again as text.
     lines = ["Open tensions (with ids):"]
     current = open_items(record)
     if not current:
@@ -132,8 +138,11 @@ def build_prompt(record, recent_lines):
     for item in current:
         who = f" ({item['who']})" if item["who"] else ""
         lines.append(f"- id {item['id']}: {item['kind']}{who}: {item['text']}")
-    lines += ["", "Recent messages:"]
-    lines += [f"- {text}" for text in recent_lines] or ["- none"]
+    if in_context:
+        lines += ["", "The recent messages are the chat above."]
+    else:
+        lines += ["", "Recent messages:"]
+        lines += [f"- {text}" for text in recent_lines] or ["- none"]
     lines += ["", "Reply with TENSION and RESOLVE lines only, or nothing if there is nothing new."]
     return "\n".join(lines)
 
@@ -170,3 +179,45 @@ def prompt_block(record):
 def new_lines(record, history):
     span = history[record["covered"]:][-NEW_MESSAGES:]
     return [f"- [{e.get('speaker') or e.get('role', 'user')}]: {str(e['text'])[:400]}" for e in span if e.get("text")]
+
+
+# The open threads the system prompt lists are fixed between memory saves, so a thread resolved or dropped in the
+# middle of a cycle does not change the cached prompt. snapshot takes them at a save; shown_block is the list the
+# prompt holds; changes tells the next message what has moved since then.
+def snapshot(record):
+    record["shown"] = [dict(i) for i in open_items(record)][:PROMPT_OPEN]
+
+
+def shown_block(record):
+    items = record.get("shown") or []
+    if not items:
+        return ""
+    lines = ["Open threads in this story (unresolved). Keep them open until the story earns a resolution. Do not "
+             "reveal a secret, keep or break a promise, or settle a contradiction unless the scene has built to it:"]
+    for item in items:
+        who = f" ({item['who']})" if item.get("who") else ""
+        lines.append(f"- {item['kind']}{who}: {item['text']}")
+    return "\n".join(lines)
+
+
+MAX_CHANGES = 8     # most thread changes one message's notes list
+
+
+# What has changed since the last save, for the notes sent with the newest message: a shown thread now resolved (with
+# how it was resolved), one now gone, and an open thread the prompt does not list yet. Empty when nothing has moved.
+def changes(record):
+    shown = record.get("shown") or []
+    live = {i["id"]: i for i in record["items"]}
+    out, shown_ids = [], set()
+    for old in shown:
+        shown_ids.add(old["id"])
+        item = live.get(old["id"])
+        if item is None:
+            out.append(f"Dropped: {old['text']}")
+        elif item["status"] == "resolved":
+            how = f" ({item['how']})" if item.get("how") else ""
+            out.append(f"Resolved: {old['text']}{how}")
+    for item in open_items(record):
+        if item["id"] not in shown_ids:
+            out.append(f"New: {item['text']}")
+    return out[:MAX_CHANGES]

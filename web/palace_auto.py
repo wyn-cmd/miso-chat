@@ -16,18 +16,14 @@ WINDOW = palace.DEPTH_MAX
 STATE_FILE = "palace_state.json"
 
 SYSTEM = (
-    "You keep a character's Mind Palace in step with a roleplay chat. The Mind Palace is a set of short entries. "
-    "Each entry has keys, which are words that bring it into the prompt when they appear in the chat, and content, "
-    "which is what the character should remember. You may suggest up to three new entries, and you may correct "
-    "automatic entries. Suggest only facts the chat has stated and the character will need later, such as names, "
-    "places, promises, preferences, relationships and past events. Skip passing details and anything the user only "
-    "hints at. Keys must be words that appear in the chat. Content is one to three sentences in the third person. "
-    "Do not repeat the user's own entries. Correct an automatic entry only when the chat contradicts or updates what "
-    "it says. Reply with JSON only, in this shape: "
-    '{"suggestions": [{"title": "", "keys": [""], "content": "", "replace": ""}], '
+    "You keep a character's Mind Palace in step with a roleplay chat. An entry is a note the character should recall: "
+    "keys are words that bring it up when they appear in the chat, and content is one to three third-person sentences. "
+    "Suggest up to three new entries for stated facts the character will need later, such as names, places, promises, "
+    "preferences, relationships and past events. Keys must appear in the chat. Do not repeat the user's own entries. "
+    "Correct an automatic entry only when the chat contradicts or updates it. Reply with JSON only: "
+    '{"suggestions": [{"title": "", "keys": [], "content": "", "replace": ""}], '
     '"corrections": [{"id": "", "content": "", "keys": []}]}. '
-    "Use empty lists when there is nothing to do. Leave replace empty unless the prompt says the automatic entries "
-    "are full."
+    "Use empty lists when there is nothing to do. Fill replace only when the prompt says the automatic entries are full."
 )
 
 
@@ -65,7 +61,6 @@ def build_prompt(entries, limit):
                      "automatic entry id in replace, the entry to remove for it.")
     else:
         lines.append(f"There is room for {limit - len(auto)} more automatic entries. Leave replace empty.")
-    lines.append("Write the palace check now, as JSON only.")
     return "\n".join(lines), full
 
 
@@ -159,13 +154,15 @@ def apply(pdir, reply, window, entries, cfg):
     return summary
 
 
-# One check, run after a turn: asks the model through the engine, then applies the reply. Returns the summary,
-# or None when automatic entries are off.
+# One check, run after a turn on the frequency the user sets. It goes to the chat's own model on the chat's cached prefix:
+# the chat's system prompt and history as its last request sent them, then the check's instructions and request as the
+# final message. None of the turn's entry matching is run for it, so it adds only the reply and its own text as misses.
+# Returns the summary, or None when automatic entries are off.
 def run(engine, pdir):
     entries, cfg = palace.load_all(pdir)
     if not cfg["auto"]["enabled"]:
         return None
     window = [str(m.get("text") or "") for m in engine.full_history[-WINDOW:] if m.get("text")]
     prompt, _full = build_prompt(entries, cfg["auto"]["limit"])
-    reply = parse(engine.ask(SYSTEM, prompt, background=True))
-    return apply(pdir, reply, window, entries, cfg)
+    text, _model = engine.ask_cached(SYSTEM, prompt)
+    return apply(pdir, parse(text), window, entries, cfg)
