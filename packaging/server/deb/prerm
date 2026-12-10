@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+case "$1" in
+remove|deconfigure)
+    if [ -d /run/systemd/system ]; then
+        systemctl stop miso-chat.service || true
+        systemctl disable miso-chat.service >/dev/null 2>&1 || true
+    fi
+    ;;
+esac
+exit 0

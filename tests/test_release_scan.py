@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 TEXT_SUFFIXES = {".py", ".js", ".md", ".txt", ".html", ".css", ".json",
                  ".webmanifest", ".svg", ".example", ".cfg", ".ini"}
 SKIP_DIRS = {".git", "__pycache__", ".venv", "venv", "node_modules", "data",
-             "dist", ".release", ".hallmark", ".taste-skill", "users", ".opencode"}
+             "dist", ".release", "users", ".opencode"}
 SKIP_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".webm",
                  ".woff", ".woff2", ".ttf", ".otf", ".zip", ".pdf", ".pyc"}
 

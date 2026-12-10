@@ -2,11 +2,11 @@
 # Only the owner sees or uses them. Each lives in the owner's folder as user.md (plus an icon) and is listed in
 # the owner's persona list. Admin personas (shared, from personas.json) are unaffected.
 import datetime
-import json
 import os
 import re
-import secrets
 import shutil
+
+from web import jsonindex
 
 INDEX = "personas.json"
 FOLDER = "personas"
@@ -40,13 +40,8 @@ def folder_for_persona(data_dir, uid, pid):
 
 
 def _read(data_dir, uid):
-    try:
-        with open(_index_path(data_dir, uid), encoding="utf-8") as f:
-            data = json.load(f)
-    except (OSError, ValueError):
-        data = {}
     items = []
-    for item in data.get("items", []) if isinstance(data, dict) else []:
+    for item in jsonindex.read_items(_index_path(data_dir, uid)):
         if not isinstance(item, dict) or not is_own_id(item.get("id")):
             continue
         items.append({
@@ -60,16 +55,11 @@ def _read(data_dir, uid):
 
 
 def _write(data_dir, uid, items):
-    path = _index_path(data_dir, uid)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"items": items}, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, path)
+    jsonindex.write_items(_index_path(data_dir, uid), items)
 
 
 def clean_name(name):
-    return " ".join(str(name or "").split())[:NAME_MAX]
+    return jsonindex.clean_name(name, NAME_MAX)
 
 
 def clean_description(text):
@@ -115,7 +105,7 @@ def create(data_dir, uid, name, colour, description):
     name, colour, description = _check(name, colour, description)
     if any(i["name"].lower() == name.lower() for i in items):
         raise PersonaError("You already have a persona with that name.")
-    pid = PREFIX + secrets.token_hex(4)
+    pid = jsonindex.new_id(PREFIX)
     write_card(folder_for_persona(data_dir, uid, pid), name, colour, description)
     item = {"id": pid, "name": name, "colour": colour, "description": description,
             "created": datetime.datetime.now().isoformat(timespec="seconds")}

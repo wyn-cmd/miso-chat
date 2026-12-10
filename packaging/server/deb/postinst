@@ -1,0 +1,30 @@
+#!/bin/sh
+set -e
+case "$1" in
+configure)
+    if ! getent passwd miso-chat >/dev/null; then
+        adduser --system --group --home /var/lib/miso-chat --no-create-home --gecos "Miso Chat server" --shell /usr/sbin/nologin miso-chat
+    fi
+    install -d -o miso-chat -g miso-chat -m 0750 /var/lib/miso-chat
+    chmod 0600 /etc/miso-chat/miso-chat.env
+    if ! /usr/lib/miso-chat/setup-venv; then
+        echo "miso-chat: the Python environment could not be built. Fix the problem above, then run: sudo /usr/lib/miso-chat/setup-venv" >&2
+    fi
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload || true
+        systemctl try-restart miso-chat.service || true
+    fi
+    if [ -z "$2" ]; then
+        cat <<'EOF'
+
+miso-chat is installed. To start it:
+  1. sudo editor /etc/miso-chat/miso-chat.env       (set GEMINI_API_KEY)
+  2. sudo systemctl enable --now miso-chat
+  3. sudo journalctl -u miso-chat | grep 'one-time password'   (the first admin password, shown once)
+  4. open http://127.0.0.1:8000 and sign in as admin
+More: /usr/share/doc/miso-chat/INSTALL.md
+EOF
+    fi
+    ;;
+esac
+exit 0

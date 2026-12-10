@@ -2,6 +2,31 @@
 
 Notable changes to Miso Chat, newest first. Version numbers follow MAJOR.MINOR.PATCH. The current version is in `VERSION`.
 
+## 1.8.1 - 2026-12-10
+
+The web routes are split into one module each, and the server can be installed from a deb or an rpm package.
+
+### Added
+- A module per API area under web/routes, with make_app installing each router from one shared context.
+- A shared index reader and writer for novels, private groups and personas in web/jsonindex.py.
+- Server packages, a build script and a packages workflow for a deb and an rpm on each release page.
+- docs/PACKAGES.md with the install steps for both packages.
+
+### Changed
+- app.py now holds the app setup and shared helpers, and the route modules hold the endpoints.
+- The signed in user, the admin page and the settings rows keep the same behaviour.
+- Three module descriptions in Python files are comments now.
+
+### Removed
+- None.
+
+### Fixed
+- A comment in the minigame route no longer uses a long dash.
+
+### Known issues
+- The server packages have not been built or installed on this machine yet.
+- The 1.8.0 known issues still apply.
+
 ## 1.8.0 - 2026-12-09
 
 A server image, compose files and a GitHub workflow for publishing the image to ghcr.io. It also carries the 1.7.2, 1.7.3 and 1.7.4 changes, which were not published in those releases.

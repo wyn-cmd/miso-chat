@@ -2417,9 +2417,11 @@ class Engine:
             parts.append("USER PERSONA:\n" + self.user_prompt)
         return "\n\n".join(parts)
 
-    def _one_shot(self, system, final_prompt, background=False):
+    def _one_shot(self, system, final_prompt, background=False, lock=None):
         # One model call that is not saved to the chat. Counted like any other request. Returns (text, model).
         # background=True runs it on the background chain (see _background_models) instead of the chat's own models.
+        # A caller that holds the chat's lock can pass it in: the lock is let go while the model answers, so the next
+        # message is not held up by a background job, and it is held again when this returns or raises.
         contents = self._window(self.window_size(), labelled=True)
         if background:
             order = self._background_models()
@@ -2427,22 +2429,30 @@ class Engine:
             models = self.group_models if (self.is_group and self.group_models) else self.fallback_models
             order = self.ordered_models(models)
         last_err = None
-        for model in order:
-            try:
-                self._count_request(model)
-                chat = self.client.chats.create(
-                    model=model,
-                    history=contents if contents else None,
-                    config=types.GenerateContentConfig(system_instruction=system, temperature=0.9,
-                                                       safety_settings=safety_settings(),
-                                                       thinking_config=thinking_config_for(model, self.thinking, self.reasoning_for(model))),
-                )
-                text = _text(chat.send_message(final_prompt))
-                if text and text.strip():
-                    return text.strip(), model
-                last_err = RuntimeError("the model sent an empty reply")
-            except Exception as err:
-                last_err = err
+        # The reasoning setting of each model is read now, while the caller still holds the lock.
+        thinking = {m: (self.thinking, self.reasoning_for(m)) for m in order}
+        if lock is not None:
+            lock.release()
+        try:
+            for model in order:
+                try:
+                    self._count_request(model)
+                    chat = self.client.chats.create(
+                        model=model,
+                        history=contents if contents else None,
+                        config=types.GenerateContentConfig(system_instruction=system, temperature=0.9,
+                                                           safety_settings=safety_settings(),
+                                                           thinking_config=thinking_config_for(model, *thinking[model])),
+                    )
+                    text = _text(chat.send_message(final_prompt))
+                    if text and text.strip():
+                        return text.strip(), model
+                    last_err = RuntimeError("the model sent an empty reply")
+                except Exception as err:
+                    last_err = err
+        finally:
+            if lock is not None:
+                lock.acquire()
         raise RuntimeError(f"no model could write that ({last_err})")
 
     def autofill(self):
@@ -2729,9 +2739,9 @@ class Engine:
     def _dream_call(self, model):
         self.dream_calls += 1
 
-    def ask(self, system, prompt, background=False):
+    def ask(self, system, prompt, background=False, lock=None):
         # One call with the scene in view, not saved to the chat. Returns the text the model wrote.
-        text, _ = self._one_shot(self._scene_system(system), prompt, background=background)
+        text, _ = self._one_shot(self._scene_system(system), prompt, background=background, lock=lock)
         return text
 
     def roll_event(self):
@@ -2790,10 +2800,13 @@ class Engine:
 
     def _save_episodes(self):
         _write_json(self.episodes_file, {"covered": self.episodes_covered, "episodes": self.episodes})
-    def _add_episodes(self, cutoff):
+    def _add_episodes(self, cutoff, lock=None, still_valid=None):
         # Messages before cutoff have left the recent window, so they are cut into episodes once.
+        # A caller that holds the chat's lock can pass it in: it is let go for the embedding call. If the chat was
+        # changed meanwhile (another save covered these messages, or still_valid says no), the episodes are dropped.
         if cutoff <= self.episodes_covered:
             return
+        covered = self.episodes_covered
         run = self.full_history[self.episodes_covered:cutoff]
         _, pcfg = palace.load_all(self.palace_dir or self.ai_dir)
         if self.episodes_enabled and pcfg["episodes"]:
@@ -2801,7 +2814,15 @@ class Engine:
             new = episodes.make(run, self.episodes_covered, speakers)
             # One batch call for all the new episodes. If it fails they are kept, and found by keyword only.
             if new:
-                vectors = episodes.embed(self.client, [e["text"] for e in new])
+                if lock is not None:
+                    lock.release()
+                try:
+                    vectors = episodes.embed(self.client, [e["text"] for e in new])
+                finally:
+                    if lock is not None:
+                        lock.acquire()
+                if lock is not None and (self.episodes_covered != covered or (still_valid is not None and not still_valid())):
+                    return
                 if vectors is not None:
                     self._count_request(episodes.EMBED_MODEL)
                     self._count_tokens(episodes.estimate_tokens([e["text"] for e in new]), episodes.EMBED_MODEL)
@@ -2906,6 +2927,24 @@ class Engine:
 
     # The save for a DeepSeek solo chat: the chat's own system prompt and history come first, so the save reuses the
     # cached prefix, and the save instructions are the last message.
+    def _read_bank(self):
+        # memory.md as it is on disk now, or an empty string.
+        if os.path.exists(self.memory_bank_file):
+            try:
+                return _read_text(self.memory_bank_file).strip()
+            except Exception:
+                pass
+        return ""
+
+    def _save_holds(self, cutoff, tail, covered_at_start, still_valid):
+        # True when the chat is still the one a save started from: its history reaches the same last message, and no
+        # other save has moved what the summary and the episodes cover.
+        if cutoff > 0 and (len(self.full_history) < cutoff or self.full_history[cutoff - 1] is not tail):
+            return False
+        if (self.summary_covered, self.episodes_covered) != covered_at_start:
+            return False
+        return still_valid is None or bool(still_valid())
+
     def _cached_save_call(self, model, missing_text, want_summary, idle=False):
         active = self.sandbox_active()
         system, contents = self._cached_base(idle)
@@ -2927,26 +2966,38 @@ class Engine:
     # The system prompt is left as the chat sends it, so the check does not break the cache.
     # base, when given, is a (system, contents) pair captured before a save, so the check shares that request's prefix
     # even after the save has changed the prompt. models, when given, is the order to try.
-    def ask_cached(self, instructions, request, base=None, models=None):
+    # A caller that holds the chat's lock can pass it in: the prompt is read first, then the lock is let go while the model
+    # answers (on_release is called then), and it is held again when this returns or raises.
+    def ask_cached(self, instructions, request, base=None, models=None, lock=None, on_release=None):
         active = self.sandbox_active()
         system, contents = base if base is not None else self._cached_base()
         final = instructions + "\n\n" + request
         last_err = None
-        for model in (models if models is not None else self._save_models()):
-            try:
-                self._count_request(model)
-                chat = self.client.chats.create(
-                    model=model,
-                    history=contents if contents else None,
-                    config=types.GenerateContentConfig(system_instruction=system, temperature=0.9,
-                                                       safety_settings=safety_settings(), tools=_tools(active)),
-                )
-                text = _text(chat.send_message(final))
-                if text and text.strip():
-                    return text.strip(), model
-                last_err = RuntimeError("the model sent an empty reply")
-            except Exception as err:
-                last_err = err
+        order = list(models if models is not None else self._save_models())
+        tools = _tools(active)
+        if lock is not None:
+            lock.release()
+            if on_release is not None:
+                on_release()
+        try:
+            for model in order:
+                try:
+                    self._count_request(model)
+                    chat = self.client.chats.create(
+                        model=model,
+                        history=contents if contents else None,
+                        config=types.GenerateContentConfig(system_instruction=system, temperature=0.9,
+                                                           safety_settings=safety_settings(), tools=tools),
+                    )
+                    text = _text(chat.send_message(final))
+                    if text and text.strip():
+                        return text.strip(), model
+                    last_err = RuntimeError("the model sent an empty reply")
+                except Exception as err:
+                    last_err = err
+        finally:
+            if lock is not None:
+                lock.acquire()
         raise RuntimeError(f"no model could write that ({last_err})")
 
     # The tension pass for a save, captured before the save runs. It keeps the prompt and history the save is sent, so
@@ -3093,7 +3144,12 @@ class Engine:
         _write_history(self.memory_file, self.full_history)
         return True
 
-    def update_memory_bank(self, idle=False, plain=False, models=None, reset_cycle=False):
+    def update_memory_bank(self, idle=False, plain=False, models=None, reset_cycle=False, lock=None, on_release=None,
+                           still_valid=None):
+        # A background save passes the chat's lock, which it holds. The model call and the embedding call do not need the
+        # chat, so the lock is let go for them (on_release is called when it first is) and the next message can go out.
+        # The save goes on only if the chat is as it was, and still_valid() agrees: a message regenerated, a chat cleared
+        # or an engine dropped meanwhile drops the save. A save that sends the chat's own cached prompt keeps the lock.
         # reset_cycle is set by a manual /save: in a cache-anchored chat the save cycle then counts from this save, so the
         # next scheduled save comes one period later and the manual save takes the place of that cache break.
         # Rewrite memory.md from the recent history, trying models in order. plain sends the save as ordinary text on the
@@ -3118,6 +3174,9 @@ class Engine:
         # keeps them in its history.
         cutoff = len(self.full_history) - (IDLE_KEEP_MESSAGES if idle else 0)
         start = max(min(self.summary_covered, cutoff), cutoff - SUMMARY_MAX_MESSAGES)
+        # what this save started from, to tell afterwards whether the chat is still the same
+        tail = self.full_history[cutoff - 1] if cutoff > 0 else None
+        covered_at_start = (self.summary_covered, self.episodes_covered)
         pending = self.full_history[start:cutoff]        # messages not yet in the summary
         want_summary = cutoff > self.summary_covered
         # each message is read to the length the window keeps it at, so the summary sees what the model saw
@@ -3140,12 +3199,7 @@ class Engine:
                 turns = [f"{e['role']}: {e['text'][:300]}" for e in self.full_history[-max(MEMORY_SNIPPET, self.memory_every()):]]
                 snippet = self.safe_text("\n".join(turns))
 
-                existing = ""
-                if os.path.exists(self.memory_bank_file):
-                    try:
-                        existing = _read_text(self.memory_bank_file).strip()
-                    except Exception:
-                        pass
+                existing = self._read_bank()
 
                 prompt = MEMORY_CHANGES_PROMPT
                 if existing:
@@ -3161,12 +3215,29 @@ class Engine:
                 if cached:
                     resp = self._cached_save_call(m, self.safe_text(summary_turns) if summary_turns else "", want_summary,
                                                   idle=idle)
-                else:
+                elif lock is None:
                     chat = self.client.chats.create(
                         model=m,
                         config=types.GenerateContentConfig(temperature=0.7, safety_settings=safety_settings()),
                     )
                     resp = chat.send_message(prompt)
+                else:
+                    lock.release()
+                    if on_release is not None:
+                        on_release()
+                    try:
+                        chat = self.client.chats.create(
+                            model=m,
+                            config=types.GenerateContentConfig(temperature=0.7, safety_settings=safety_settings()),
+                        )
+                        resp = chat.send_message(prompt)
+                    finally:
+                        lock.acquire()
+                    if not self._save_holds(cutoff, tail, covered_at_start, still_valid):
+                        self.log("[yellow]The chat changed while its memory was being saved, so this save was dropped.[/yellow]")
+                        return
+                    # the changes apply to the memory bank as it is now, not as it was before the call
+                    existing = self._read_bank()
 
                 usage = getattr(resp, "usage_metadata", None)
                 self._count_usage(usage, m)
@@ -3204,7 +3275,7 @@ class Engine:
                 if reset_cycle and not idle and self.cache_anchored():
                     self.grid_origin = cutoff
                     self._write_summary_state()
-                self._add_episodes(cutoff)
+                self._add_episodes(cutoff, lock if not cached else None, still_valid)
                 if tension_job:
                     # Its own error handling: a failed pass must not send the save to the next model.
                     self._tension_after_save(tension_job, m)

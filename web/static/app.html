@@ -53,12 +53,12 @@
       <div id="groupBox">
         <h2>Group chats</h2>
         <div id="groupList" class="char-list"></div>
-        <a id="newGroupBtn" class="button-link ghost small" href="/create/group">+ New group chat</a>
+        <a class="button-link ghost small" href="/create/group">+ New group chat</a>
       </div>
-      <div id="novelBox">
+      <div>
         <h2>Novels</h2>
         <div id="novelList" class="char-list"></div>
-        <a id="newNovelBtn" class="button-link ghost small" href="/create/novel">+ New novel</a>
+        <a class="button-link ghost small" href="/create/novel">+ New novel</a>
       </div>
       <div id="personaBox" hidden>
         <h2>Persona (you)</h2>
@@ -71,7 +71,7 @@
           <label>Description <textarea id="pfDesc" rows="5" maxlength="1500" placeholder="Who you are in the story: looks, personality, how you talk."></textarea></label>
           <label>Picture <input id="pfPic" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></label>
           <div class="persona-form-actions">
-            <button id="pfSave" class="small" type="submit">Save</button>
+            <button class="small" type="submit">Save</button>
             <button id="pfDelete" class="ghost small" type="button" hidden>Delete</button>
             <button id="pfCancel" class="ghost small" type="button">Cancel</button>
           </div>
@@ -186,7 +186,7 @@
         <p class="muted">Separate from the card. Use it to steer pacing or tone, for example "Keep replies short and tense" or "Let the scene breathe; do not rush the confession", without rewriting the character.</p>
         <div class="row">
           <button id="edExample" class="ghost" type="button">Load example card</button>
-          <button id="edSave" type="submit">Save character</button>
+          <button type="submit">Save character</button>
         </div>
         <p id="edErr" class="error"></p>
         <p id="edOk" class="muted"></p>
@@ -200,7 +200,7 @@
           <p id="edIconErr" class="error"></p>
         </div>
       </div>
-      <div id="edBgBox" class="icon-box bg-box">
+      <div class="icon-box bg-box">
         <div class="stack">
           <div id="edBgList" class="bg-list"></div>
           <input id="edBgFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/quicktime" multiple>
@@ -210,7 +210,7 @@
           <p id="edBgNote" class="muted"></p>
         </div>
       </div>
-      <div id="edMusicBox" class="icon-box music-box">
+      <div class="icon-box music-box">
         <div class="stack">
           <div id="edMusicList"></div>
           <input id="edMusicFile" type="file" accept="audio/*">
@@ -220,14 +220,14 @@
           <p id="edMusicNote" class="muted"></p>
         </div>
       </div>
-      <div id="edAgenticBox" class="icon-box agentic-box">
+      <div class="icon-box agentic-box">
         <div class="stack">
           <p class="muted">Agentic mode lets this character use tools. It is separate from its emotion pictures: turn this on only when the character should be able to read and write files in its own sandbox.</p>
           <label class="check-row"><input id="edAgentic" type="checkbox"> Agentic mode (the character may use tools)</label>
           <p id="edAgenticMsg" class="muted" role="status"></p>
         </div>
       </div>
-      <div id="edEmotionBox" class="icon-box emotion-box">
+      <div class="icon-box emotion-box">
         <div class="stack">
           <p class="muted">Emotion pictures show how the character feels on each reply. The model names one emotion at the start of its reply and the chat draws that picture beside its name; a missing picture falls back to a small emoticon. This is a character setting and does not need agentic mode. Upload one picture per emotion; a new picture replaces the old one, and only this character's creator can change them.</p>
           <label class="check-row"><input id="edEmotions" type="checkbox"> Emotion pictures</label>
@@ -235,7 +235,7 @@
           <p id="edEmotionMsg" class="muted" role="status"></p>
         </div>
       </div>
-      <div id="edVoiceBox" class="icon-box voice-box">
+      <div class="icon-box voice-box">
         <div class="stack">
           <p class="muted">The voice the speech server uses for this character when a reader leaves the choice on the character's own voice. Pick a voice and a language here; the reference clip below is optional and only helps it match.</p>
           <div class="sheet-row"><label for="edVoiceVoice">Voice</label>
@@ -257,7 +257,7 @@
           <p id="edVoiceErr" class="error"></p>
         </div>
       </div>
-      <fieldset id="edPalaceBox" class="icon-box palace-box">
+      <fieldset class="icon-box palace-box">
         <legend>Mind Palace (database searching)</legend>
         <p class="muted">Each entry joins the prompt when its keys appear in the recent chat. Keys match whole words, ignoring case and accents. Plurals and common endings (cat, cats, loved, stopping, cities) match on their own. For an irregular form, write both in one key, such as mouse|mice. Secondary keys narrow it further (see Logic). Always on entries join every reply.</p>
         <div class="palace-settings">
@@ -274,7 +274,7 @@
         </div>
         <p id="edPalaceMsg" class="muted" aria-live="polite"></p>
       </fieldset>
-      <div id="edExportBox" class="export-box">
+      <div class="export-box">
         <h2>Export</h2>
         <label class="check-row"><input id="edExportHistory" type="checkbox"> Include my chat history and memories for this character</label>
         <button id="edExport" class="ghost" type="button">Export as .zip</button>
@@ -379,7 +379,7 @@
     </section>
     <section id="bibleSection" hidden>
       <div class="bar">
-        <h1 id="bibleTitle" class="chat-title">Story Bible</h1>
+        <h1 class="chat-title">Story Bible</h1>
         <span class="spacer"></span>
         <button id="bibleBack" class="ghost" type="button">Back to chat</button>
       </div>

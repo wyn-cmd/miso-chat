@@ -158,11 +158,20 @@ def apply(pdir, reply, window, entries, cfg):
 # the chat's system prompt and history as its last request sent them, then the check's instructions and request as the
 # final message. None of the turn's entry matching is run for it, so it adds only the reply and its own text as misses.
 # Returns the summary, or None when automatic entries are off.
-def run(engine, pdir):
+def run(engine, pdir, lock=None, valid=None, on_release=None):
     entries, cfg = palace.load_all(pdir)
     if not cfg["auto"]["enabled"]:
         return None
     window = [str(m.get("text") or "") for m in engine.full_history[-WINDOW:] if m.get("text")]
     prompt, _full = build_prompt(entries, cfg["auto"]["limit"])
-    text, _model = engine.ask_cached(SYSTEM, prompt)
+    # With the chat's lock passed in, the engine lets it go while the model answers and holds it again after.
+    text, _model = engine.ask_cached(SYSTEM, prompt, lock=lock, on_release=on_release)
+    if lock is not None:
+        # The palace may have been edited, or the chat dropped, while the model wrote: the reply is applied to the
+        # entries as they are now, and not at all when the chat is gone.
+        if valid is not None and not valid():
+            return None
+        entries, cfg = palace.load_all(pdir)
+        if not cfg["auto"]["enabled"]:
+            return None
     return apply(pdir, parse(text), window, entries, cfg)

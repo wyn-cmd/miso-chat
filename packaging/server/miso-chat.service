@@ -1,0 +1,36 @@
+[Unit]
+Description=Miso Chat server
+Documentation=https://github.com/wyn-cmd/miso-chat
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=miso-chat
+Group=miso-chat
+WorkingDirectory=/opt/miso-chat
+# Defaults. Anything set in miso-chat.env replaces them.
+Environment=MISO_BIND=127.0.0.1
+Environment=MISO_PORT=8000
+Environment=MISO_STATE_DIR=/var/lib/miso-chat
+Environment=MISO_DATA_DIR=/var/lib/miso-chat/data
+Environment=PYTHONDONTWRITEBYTECODE=1
+EnvironmentFile=/etc/miso-chat/miso-chat.env
+ExecStart=/opt/miso-chat/venv/bin/python -m uvicorn web.app:make_app --factory --host ${MISO_BIND} --port ${MISO_PORT}
+Restart=on-failure
+RestartSec=5
+
+# The server may write to its own state folder and nowhere else.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/miso-chat
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

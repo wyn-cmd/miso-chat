@@ -1,9 +1,9 @@
-"""Theme music: up to three tracks for a character or an account profile.
-
-A track is kept exactly as uploaded when it is already a browser format at 160 kbps or less, so it is never converted
-twice. Anything else is converted once on upload: Opus in WebM at 160 kbps. Opus is not played by every Safari, so an
-Opus track also keeps an AAC copy in M4A at 192 kbps, and the page tries the Opus copy first and the AAC copy second.
-"""
+# Theme music, up to three tracks for a character or an account profile.
+#
+# A track is kept exactly as uploaded when it is already a browser format at 160 kbps or less, so it is
+# never converted twice. Anything else is converted once on upload, Opus in WebM at 160 kbps. Opus is
+# not played by every Safari, so an Opus track also keeps an AAC copy in M4A at 192 kbps, and the page
+# tries the Opus copy first and the AAC copy second.
 import json
 import os
 import re

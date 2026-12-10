@@ -1,0 +1,56 @@
+name: packages
+
+# Builds the server packages, miso-chat as a .deb and as an .rpm, from the repository.
+# The desktop packages, miso-chat-desktop, are built by the desktop workflow.
+#
+# Runs:
+#   - when a release is published: the packages are attached to that release;
+#   - when a v* tag is pushed, or from the Actions tab: the packages are kept as workflow artifacts.
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'release' && github.event.release.tag_name || github.ref }}
+
+      - name: install rpmbuild
+        run: sudo apt-get update && sudo apt-get install -y rpm
+
+      - name: build the packages
+        run: packaging/build-server-packages.sh dist/packages
+
+      - name: look inside them
+        run: |
+          dpkg-deb -I dist/packages/*.deb
+          rpm -qpi dist/packages/*.rpm
+          rpm -qpR dist/packages/*.rpm
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: miso-chat-server-packages
+          path: |
+            dist/packages/*.deb
+            dist/packages/*.rpm
+          if-no-files-found: error
+
+      - name: attach the packages to the release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.release.tag_name }}
+          files: |
+            dist/packages/*.deb
+            dist/packages/*.rpm

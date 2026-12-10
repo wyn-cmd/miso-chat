@@ -1,0 +1,19 @@
+Package: miso-chat
+Version: @VERSION@
+Architecture: all
+Maintainer: Miso Chat <wyn-cmd@users.noreply.github.com>
+Section: web
+Priority: optional
+Homepage: https://github.com/wyn-cmd/miso-chat
+Installed-Size: @SIZE@
+Depends: python3 (>= 3.11), python3-venv, adduser
+Recommends: ffmpeg, tesseract-ocr, tesseract-ocr-eng
+Description: Roleplay chat server with characters, memory and several accounts
+ Miso Chat is a web app that talks to Gemini and, optionally, DeepSeek, a local
+ model server and other providers. This package runs the server as a systemd
+ service. The Python libraries are installed into /opt/miso-chat/venv after the
+ package is unpacked, so the computer needs network access when it is installed
+ or upgraded.
+ .
+ ffmpeg adds video backgrounds and theme music. Tesseract adds drafting a
+ character from a screenshot or scan.

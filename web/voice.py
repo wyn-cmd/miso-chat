@@ -1,9 +1,8 @@
-"""Speech for character replies.
-
-Reply text is posted to a speech server (a llama.cpp build with an audio model, or any OpenAI-compatible speech
-endpoint) which returns WAV audio. A character's author may store a voice and a short reference clip; an account
-may keep its own profiles, each with its own reference clip.
-"""
+# Speech for character replies.
+#
+# Reply text is posted to a speech server, a llama.cpp build with an audio model or any OpenAI-compatible
+# speech endpoint, which returns WAV audio. A character's author may store a voice and a short reference
+# clip, and an account may keep its own profiles, each with its own reference clip.
 import base64
 import hashlib
 import io

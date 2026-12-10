@@ -80,7 +80,7 @@
    colour, so the ink holds on any picture; the reader's brightness setting still works as a layer beneath it. */
 :root[data-look="moon"] { --moon-scrim: color-mix(in oklab, var(--color-paper) 76%, transparent); }
 :root[data-look="moon"] body.page-art {
-  background: linear-gradient(var(--moon-scrim), var(--moon-scrim)), linear-gradient(var(--shade-overlay), var(--shade-overlay)), var(--chat-art) center / cover no-repeat fixed; /* taste-skill-ignore: a flat neutral scrim over a photograph */
+  background: linear-gradient(var(--moon-scrim), var(--moon-scrim)), linear-gradient(var(--shade-overlay), var(--shade-overlay)), var(--chat-art) center / cover no-repeat fixed; /* a flat neutral scrim over a photograph */
 }
 :root[data-look="moon"] #chatSection.has-art .log {
   background: color-mix(in oklab, var(--color-paper-2) 62%, transparent);

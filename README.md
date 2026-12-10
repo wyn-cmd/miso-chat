@@ -130,6 +130,10 @@ Run the web app from the project folder, because character folders are read rela
 
 A ready-made image, with Tesseract and ffmpeg included, is published as `ghcr.io/wyn-cmd/miso-chat`. With Docker and a Gemini key, `docker compose up -d` starts it. Setup, https with the secure login cookie, backups and updates are in [docs/DOCKER.md](docs/DOCKER.md).
 
+### Linux packages
+
+Each release carries `.deb` and `.rpm` files for Debian, Ubuntu and Fedora. `miso-chat` is the server, run by systemd, and `miso-chat-desktop` is the desktop app. Install steps, the settings file and the secure login cookie are in [docs/PACKAGES.md](docs/PACKAGES.md).
+
 ## Desktop app
 
 The same app can run in its own window, packaged for Windows, macOS and Linux. The window is a small Electron shell that starts the frozen server on a free loopback port and loads it; the server, the pages and the database are the same as the web app.

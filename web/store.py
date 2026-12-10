@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 import datetime
+from contextlib import closing
 import pytz
 
 from rp_core import pacific_date
@@ -310,7 +311,8 @@ class Store:
         self._credit_lock = threading.Lock()
         self._pruned_at = 0.0
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-        with self._conn() as c:
+        self._wal = self._choose_journal()
+        with closing(self._conn()) as c, c:
             c.executescript(SCHEMA)
             for table in ("login_throttle", "login_ip_throttle"):
                 # databases made before the idle timestamp existed: old rows read as idle since the epoch
@@ -368,9 +370,29 @@ class Store:
 
     # ---- low-level
 
+    def _choose_journal(self):
+        # MISO_SQLITE_WAL=1 turns on write-ahead logging: a commit no longer waits for the disk, so writes are much
+        # faster, but the database is then three files (app.db, app.db-wal, app.db-shm) and a plain copy of app.db
+        # alone can miss recent changes. The in-app backup is not affected. Unset, the database stays in the default mode.
+        want = os.environ.get("MISO_SQLITE_WAL", "").strip().lower() in ("1", "true", "yes", "on")
+        c = sqlite3.connect(self.path, timeout=10)
+        try:
+            mode = str(c.execute("PRAGMA journal_mode").fetchone()[0]).lower()
+            if want and mode != "wal":
+                mode = str(c.execute("PRAGMA journal_mode=WAL").fetchone()[0]).lower()
+            elif not want and mode == "wal":
+                mode = str(c.execute("PRAGMA journal_mode=DELETE").fetchone()[0]).lower()
+            return mode == "wal"
+        except sqlite3.DatabaseError:
+            return False
+        finally:
+            c.close()
+
     def _conn(self):
         c = sqlite3.connect(self.path, timeout=10)
         c.row_factory = sqlite3.Row
+        if self._wal:
+            c.execute("PRAGMA synchronous=NORMAL")
         return c
 
     def _run(self, sql, args=(), fetch=None):
@@ -384,6 +406,16 @@ class Store:
                 if fetch == "all":
                     return [dict(r) for r in cur.fetchall()]
                 return cur.lastrowid
+        finally:
+            c.close()
+
+    def _run_many(self, statements):
+        # Several writes in one transaction: one commit, so one wait for the disk, and all of them or none.
+        c = self._conn()
+        try:
+            with c:
+                for sql, args in statements:
+                    c.execute(sql, args)
         finally:
             c.close()
 
@@ -703,57 +735,61 @@ class Store:
         # Add to today's totals: the account caps (usage), the per-provider stats (usage_daily), and the
         # per-model stats (usage_models, when the model is known). Cached tokens are part of the input.
         day = pacific_date()
-        self._run("INSERT INTO usage (user_id, day, requests, tokens) VALUES (?, ?, ?, ?) "
-                  "ON CONFLICT(user_id, day) DO UPDATE SET "
-                  "requests = requests + excluded.requests, tokens = tokens + excluded.tokens",
-                  (user_id, day, requests, tokens))
-        self._add_daily(day, user_id, requests, tokens, provider, messages, input_tokens, cached_tokens,
-                        output_tokens, seconds, model)
+        self._run_many([
+            ("INSERT INTO usage (user_id, day, requests, tokens) VALUES (?, ?, ?, ?) "
+             "ON CONFLICT(user_id, day) DO UPDATE SET "
+             "requests = requests + excluded.requests, tokens = tokens + excluded.tokens",
+             (user_id, day, requests, tokens)),
+            *self._daily_statements(day, user_id, requests, tokens, provider, messages, input_tokens, cached_tokens,
+                                    output_tokens, seconds, model)])
 
     def add_system_usage(self, requests=0, tokens=0, provider="gemini", input_tokens=0, cached_tokens=0,
                          output_tokens=0, seconds=0.0, model=None):
         # Calls the server makes for no account (auto profiles, card drafts). They go into the same daily and
         # per-model tables under SYSTEM_USER, so the stats total includes them, but never into the usage table
         # the account caps read, so no one's quota moves.
-        self._add_daily(pacific_date(), SYSTEM_USER, requests, tokens, provider, 0, input_tokens, cached_tokens,
-                        output_tokens, seconds, model)
+        self._run_many(self._daily_statements(pacific_date(), SYSTEM_USER, requests, tokens, provider, 0, input_tokens,
+                                               cached_tokens, output_tokens, seconds, model))
 
-    def _add_daily(self, day, user_id, requests, tokens, provider, messages, input_tokens, cached_tokens,
-                   output_tokens, seconds, model):
+    def _daily_statements(self, day, user_id, requests, tokens, provider, messages, input_tokens, cached_tokens,
+                          output_tokens, seconds, model):
         peak_cached, peak_miss, peak_output = _peak_split(provider, input_tokens, cached_tokens, output_tokens)
-        self._run("INSERT INTO usage_daily (day, user_id, provider, requests, tokens, messages, "
-                  "input_tokens, cached_tokens, output_tokens, seconds, "
-                  "peak_cached_tokens, peak_miss_tokens, peak_output_tokens) "
-                  "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
-                  "ON CONFLICT(day, user_id, provider) DO UPDATE SET "
-                  "requests = requests + excluded.requests, tokens = tokens + excluded.tokens, "
-                  "messages = messages + excluded.messages, "
-                  "input_tokens = input_tokens + excluded.input_tokens, "
-                  "cached_tokens = cached_tokens + excluded.cached_tokens, "
-                  "output_tokens = output_tokens + excluded.output_tokens, "
-                  "seconds = seconds + excluded.seconds, "
-                  "peak_cached_tokens = peak_cached_tokens + excluded.peak_cached_tokens, "
-                  "peak_miss_tokens = peak_miss_tokens + excluded.peak_miss_tokens, "
-                  "peak_output_tokens = peak_output_tokens + excluded.peak_output_tokens",
-                  (day, user_id, provider, requests, tokens, messages,
-                   input_tokens, cached_tokens, output_tokens, seconds,
-                   peak_cached, peak_miss, peak_output))
+        statements = [
+            ("INSERT INTO usage_daily (day, user_id, provider, requests, tokens, messages, "
+             "input_tokens, cached_tokens, output_tokens, seconds, "
+             "peak_cached_tokens, peak_miss_tokens, peak_output_tokens) "
+             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+             "ON CONFLICT(day, user_id, provider) DO UPDATE SET "
+             "requests = requests + excluded.requests, tokens = tokens + excluded.tokens, "
+             "messages = messages + excluded.messages, "
+             "input_tokens = input_tokens + excluded.input_tokens, "
+             "cached_tokens = cached_tokens + excluded.cached_tokens, "
+             "output_tokens = output_tokens + excluded.output_tokens, "
+             "seconds = seconds + excluded.seconds, "
+             "peak_cached_tokens = peak_cached_tokens + excluded.peak_cached_tokens, "
+             "peak_miss_tokens = peak_miss_tokens + excluded.peak_miss_tokens, "
+             "peak_output_tokens = peak_output_tokens + excluded.peak_output_tokens",
+             (day, user_id, provider, requests, tokens, messages,
+              input_tokens, cached_tokens, output_tokens, seconds,
+              peak_cached, peak_miss, peak_output))]
         if model:
-            self._run("INSERT INTO usage_models (day, user_id, model, provider, requests, input_tokens, "
-                      "cached_tokens, output_tokens, seconds, "
-                      "peak_cached_tokens, peak_miss_tokens, peak_output_tokens) "
-                      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
-                      "ON CONFLICT(day, user_id, model) DO UPDATE SET "
-                      "provider = excluded.provider, requests = requests + excluded.requests, "
-                      "input_tokens = input_tokens + excluded.input_tokens, "
-                      "cached_tokens = cached_tokens + excluded.cached_tokens, "
-                      "output_tokens = output_tokens + excluded.output_tokens, "
-                      "seconds = seconds + excluded.seconds, "
-                      "peak_cached_tokens = peak_cached_tokens + excluded.peak_cached_tokens, "
-                      "peak_miss_tokens = peak_miss_tokens + excluded.peak_miss_tokens, "
-                      "peak_output_tokens = peak_output_tokens + excluded.peak_output_tokens",
-                      (day, user_id, model, provider, requests, input_tokens, cached_tokens, output_tokens,
-                       seconds, peak_cached, peak_miss, peak_output))
+            statements.append(
+                ("INSERT INTO usage_models (day, user_id, model, provider, requests, input_tokens, "
+                 "cached_tokens, output_tokens, seconds, "
+                 "peak_cached_tokens, peak_miss_tokens, peak_output_tokens) "
+                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                 "ON CONFLICT(day, user_id, model) DO UPDATE SET "
+                 "provider = excluded.provider, requests = requests + excluded.requests, "
+                 "input_tokens = input_tokens + excluded.input_tokens, "
+                 "cached_tokens = cached_tokens + excluded.cached_tokens, "
+                 "output_tokens = output_tokens + excluded.output_tokens, "
+                 "seconds = seconds + excluded.seconds, "
+                 "peak_cached_tokens = peak_cached_tokens + excluded.peak_cached_tokens, "
+                 "peak_miss_tokens = peak_miss_tokens + excluded.peak_miss_tokens, "
+                 "peak_output_tokens = peak_output_tokens + excluded.peak_output_tokens",
+                 (day, user_id, model, provider, requests, input_tokens, cached_tokens, output_tokens,
+                  seconds, peak_cached, peak_miss, peak_output)))
+        return statements
 
     def usage_breakdown(self, days, provider="all"):
         # Input, cached input, output, seconds and the peak-rate share over the given day strings, per provider.
