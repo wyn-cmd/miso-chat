@@ -113,7 +113,7 @@
 /* Chat art: a character's picture sits behind the page under a scrim in the ground's colour. */
 :root[data-look="lantern"] { --lantern-scrim: color-mix(in oklab, var(--color-paper) 74%, transparent); }
 :root[data-look="lantern"] body.page-art {
-  background: linear-gradient(var(--lantern-scrim), var(--lantern-scrim)), linear-gradient(var(--shade-overlay), var(--shade-overlay)), var(--chat-art) center / cover no-repeat fixed; /* taste-skill-ignore: a flat neutral scrim over a photograph */
+  background: linear-gradient(var(--lantern-scrim), var(--lantern-scrim)), linear-gradient(var(--shade-overlay), var(--shade-overlay)), var(--chat-art) center / cover no-repeat fixed; /* a flat neutral scrim over a photograph */
 }
 :root[data-look="lantern"] #chatSection.has-art .log {
   background: color-mix(in oklab, var(--color-paper-2) 62%, transparent);

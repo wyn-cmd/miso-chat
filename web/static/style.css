@@ -857,8 +857,6 @@ dialog.dlg::backdrop { background: rgba(0, 0, 0, .55); }
 .dlg h2 { font-size: 18px; margin: 0 0 10px; }
 .dlg-field { display: block; margin: 10px 0; border: 0; padding: 0; }
 .dlg-field input, .dlg-field select { width: 100%; box-sizing: border-box; margin-top: 4px; }
-.group-pick { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 6px; }
-.group-check { display: inline-flex; gap: 4px; align-items: center; }
 .group-note { display: block; margin: 8px 0; }
 .group-note-name { display: block; font-weight: 600; }
 .group-note textarea { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; resize: vertical; font: inherit; padding: 6px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
@@ -1048,27 +1046,13 @@ body.page-art { background: linear-gradient(var(--shade-overlay), var(--shade-ov
 .profile-headline { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .profile-headline h1 { margin: 0; font-size: 28px; overflow-wrap: anywhere; }
 .profile-bio { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 660px; }
-.profile-hero.has-art .profile-headline h1, .profile-hero.has-art .profile-bio,
-.profile-hero.has-art .profile-meta, .profile-hero.has-art .muted { color: #f4f8ff; text-shadow: 0 1px 8px rgba(0,0,0,.6); }
+.profile-hero.has-art .profile-headline h1, .profile-hero.has-art .profile-bio, .profile-hero.has-art .muted { color: #f4f8ff; text-shadow: 0 1px 8px rgba(0,0,0,.6); }
 /* the two character lists share one heading rhythm, and both start at the hero's left edge */
 .profile-section { margin: 0 0 18px; }
 .profile-section h2 { font-size: 18px; margin: 0 0 8px; }
 .profile-section > .muted { margin: 0 0 10px; }
 .profile-back { margin: 4px 0 0; }
-.profile-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
-.profile-char { display: flex; gap: 12px; align-items: flex-start; padding: 14px; border: 1px solid var(--line);
-  border-radius: 14px; background: var(--card); color: inherit; text-decoration: none; }
-.profile-char:hover { border-color: var(--accent); }
-.profile-char-avatar { flex: none; width: 52px; height: 52px; border-radius: 36%; overflow: hidden;
-  box-shadow: 0 0 0 1.5px var(--avatar-ring, var(--line)); display: flex; align-items: center;
-  justify-content: center; background: var(--surface-2); }
-.profile-char-avatar img { width: 100%; height: 100%; max-width: none; max-height: none; object-fit: cover; object-position: 50% 50%; }
-.profile-char-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.profile-char-name { font-weight: 700; }
-.profile-char-line { font-size: 13px; color: var(--text-soft); }
-.profile-char-line.muted { color: var(--muted); }
-.profile-char .home-tags { margin-top: 2px; }
-[data-avatar="circle"] .profile-avatar, [data-avatar="circle"] .profile-char-avatar { border-radius: 50%; corner-shape: round; }
+[data-avatar="circle"] .profile-avatar { border-radius: 50%; corner-shape: round; }
 
 /* Account settings: profile fields */
 .profile-field { display: block; margin: 10px 0; }
@@ -1082,7 +1066,6 @@ body.page-art { background: linear-gradient(var(--shade-overlay), var(--shade-ov
   .profile-hero, .profile-hero:not(.has-art) { padding: 18px; }
   .profile-avatar { width: 72px; height: 72px; font-size: 26px; }
   .profile-headline h1 { font-size: 22px; }
-  .profile-grid { grid-template-columns: 1fr; }
 }
 
 /* Missed scheduled check-ins: a red count on the sidebar button or home card */

@@ -55,6 +55,10 @@ jobs:
         with:
           node-version: "20"
 
+      - name: install rpm, which the rpm package needs
+        if: matrix.platform == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y rpm
+
       - name: install the server and build requirements
         run: |
           python -m pip install --upgrade pip
@@ -97,6 +101,8 @@ jobs:
             dist/desktop/*.exe
             dist/desktop/*.msi
             dist/desktop/*.AppImage
+            dist/desktop/*.deb
+            dist/desktop/*.rpm
             dist/desktop/*.zip
             dist/desktop/latest*.yml
             dist/desktop/*.blockmap
@@ -113,6 +119,8 @@ jobs:
             dist/desktop/*.exe
             dist/desktop/*.msi
             dist/desktop/*.AppImage
+            dist/desktop/*.deb
+            dist/desktop/*.rpm
             dist/desktop/*.zip
             dist/desktop/latest*.yml
             dist/desktop/*.blockmap

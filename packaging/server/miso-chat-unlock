@@ -1,0 +1,9 @@
+#!/bin/sh
+# Clears the sign-in lock on an account. Use it when no admin can sign in: sudo miso-chat-unlock USERNAME
+set -e
+if [ "$(id -u)" != "0" ]; then
+    echo "Run this with sudo." >&2
+    exit 1
+fi
+exec runuser -u miso-chat -- env PYTHONDONTWRITEBYTECODE=1 MISO_STATE_DIR=/var/lib/miso-chat MISO_DATA_DIR=/var/lib/miso-chat/data \
+    /opt/miso-chat/venv/bin/python /opt/miso-chat/unlock_account.py "$@"

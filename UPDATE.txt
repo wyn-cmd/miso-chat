@@ -1,3 +1,17 @@
+Miso Chat 1.8.1 update (from 1.8.0)
+
+The API is split into one module per area, and the server has a deb and an rpm package. Existing installs keep their data and settings.
+
+New in 1.8.1
+- One module per API area under web/routes, sharing the same app context as before.
+- A shared index reader and writer for novels, private groups and personas.
+- Server packages, a deb and an rpm, built by a workflow on each release.
+- docs/PACKAGES.md with the install steps.
+
+Back up first. Copy the install folder, including .env and data/, before you extract this zip over it. The zip leaves .env, data/ and the character folders alone.
+
+The terminal client is 1.8.1. Run client/miso_remote.py from this zip.
+
 Miso Chat 1.8.0 update (from 1.7.1)
 
 This release adds a container image and the compose files to run it. It also carries the 1.7.2, 1.7.3 and 1.7.4 changes. It changes no settings that need a value, and it needs no new key for the existing app.

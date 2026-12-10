@@ -1,0 +1,16 @@
+#!/bin/sh
+set -e
+case "$1" in
+remove|purge)
+    # The Python environment is built after install, so the package does not own it.
+    rm -rf /opt/miso-chat/venv
+    rmdir /opt/miso-chat 2>/dev/null || true
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload || true
+    fi
+    ;;
+esac
+if [ "$1" = "purge" ] && [ -d /var/lib/miso-chat ]; then
+    echo "miso-chat: the data in /var/lib/miso-chat and the miso-chat user were kept. Delete them yourself if you no longer want them."
+fi
+exit 0

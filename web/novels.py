@@ -3,11 +3,11 @@
 # A novel's chat is written as prose: the narrator sets the scene and voices the cast in the third person. Novels are
 # kept in their own index, apart from group chats, so the group sidebar and its counts do not change.
 import datetime
-import json
 import os
 import re
-import secrets
 import shutil
+
+from web import jsonindex
 
 INDEX = "novels.json"
 PREFIX = "nvl-"
@@ -38,13 +38,8 @@ def state_root(data_dir, uid, nid):
 
 # Reads an account's novels. A damaged index means no novels, not a broken page.
 def _read(data_dir, uid):
-    try:
-        with open(_index_path(data_dir, uid), encoding="utf-8") as f:
-            data = json.load(f)
-    except (OSError, ValueError):
-        data = {}
     items = []
-    for item in data.get("items", []) if isinstance(data, dict) else []:
+    for item in jsonindex.read_items(_index_path(data_dir, uid)):
         if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not ID_RE.fullmatch(item["id"]):
             continue
         members = [m for m in item.get("members", []) if isinstance(m, str)]
@@ -55,16 +50,11 @@ def _read(data_dir, uid):
 
 
 def _write(data_dir, uid, items):
-    path = _index_path(data_dir, uid)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"items": items}, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, path)
+    jsonindex.write_items(_index_path(data_dir, uid), items)
 
 
 def clean_name(name):
-    return " ".join(str(name or "").split())[:NAME_MAX]
+    return jsonindex.clean_name(name, NAME_MAX)
 
 
 def list_for(data_dir, uid):
@@ -111,9 +101,7 @@ def create(data_dir, uid, name, members, world, solo, world_ids, now_iso=None):
         raise NovelError(f"An account can have up to {MAX_NOVELS} novels. Delete one first.")
     name, members = _check(name, members, solo, world_ids)
     world = _check_world(world, world_ids)
-    nid = PREFIX + secrets.token_hex(4)
-    while os.path.exists(state_root(data_dir, uid, nid)):
-        nid = PREFIX + secrets.token_hex(4)
+    nid = jsonindex.new_id(PREFIX, lambda candidate: os.path.exists(state_root(data_dir, uid, candidate)))
     item = {"id": nid, "name": name, "members": members, "world": world,
             "created": now_iso or datetime.datetime.now().isoformat(timespec="seconds")}
     items.append(item)

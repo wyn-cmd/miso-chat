@@ -1,12 +1,12 @@
-"""Emotion images for a character.
-
-Emotion pictures are a character setting of their own: the character may use them whether or not agentic
-mode is on. The model names one emotion at the start of each reply, and the chat shows the picture for
-that emotion beside the speaker's name. When a picture is missing the chat shows a small emoticon instead.
-
-Pictures live in the character folder as expressions/<emotion>.webp, one per emotion. The switches live
-in agentic.json beside character.md, so they travel with the character folder.
-"""
+# Emotion images for a character.
+#
+# Emotion pictures are a character setting of their own. The character may use them whether or not
+# agentic mode is on. The model names one emotion at the start of each reply, and the chat shows the
+# picture for that emotion beside the speaker's name. When a picture is missing the chat shows a small
+# emoticon instead.
+#
+# Pictures live in the character folder as expressions/<emotion>.webp, one per emotion. The switches
+# live in agentic.json beside character.md, so they travel with the character folder.
 import json
 import os
 

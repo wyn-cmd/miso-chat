@@ -97,7 +97,7 @@ On Fedora, RHEL and other systems with SELinux, write the mount as `./state:/sta
     docker compose pull
     docker compose up -d
 
-Your data stays in the volume. To stay on one release, replace `latest` in `docker-compose.yml` with a version such as `1.8.0`. Read the release notes before a minor version change: the terminal client has to match the server's major.minor.
+Your data stays in the volume. To stay on one release, replace `latest` in `docker-compose.yml` with a version such as `1.7.2`. Read the release notes before a minor version change: the terminal client has to match the server's major.minor.
 
 ## Settings
 

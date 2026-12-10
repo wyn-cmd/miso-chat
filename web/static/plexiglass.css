@@ -62,7 +62,7 @@
   background:
     linear-gradient(var(--glass-scrim), var(--glass-scrim)),
     linear-gradient(var(--shade-overlay), var(--shade-overlay)),
-    var(--chat-art) center / cover no-repeat fixed; /* taste-skill-ignore: a flat neutral scrim over a photograph */
+    var(--chat-art) center / cover no-repeat fixed; /* a flat neutral scrim over a photograph */
 }
 
 /* One pane recipe, used by every raised surface: frosted fill, a sheen, and highlights inset along every edge so the

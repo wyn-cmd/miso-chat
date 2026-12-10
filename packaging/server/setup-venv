@@ -1,0 +1,35 @@
+#!/bin/sh
+# Builds the Python environment for Miso Chat in /opt/miso-chat/venv. The package runs this after every install
+# and upgrade. If it fails, fix the cause (usually no network) and run it again as root.
+# Set MISO_PYTHON=python3.12 (for example) to use a Python other than python3.
+set -e
+APP=/opt/miso-chat
+PY="${MISO_PYTHON:-python3}"
+
+if ! command -v "$PY" >/dev/null 2>&1; then
+    echo "miso-chat: $PY was not found." >&2
+    exit 1
+fi
+if ! "$PY" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)'; then
+    echo "miso-chat: Python 3.11 or newer is needed, and $PY is $($PY -V 2>&1). Install a newer one and run this again with MISO_PYTHON=python3.x." >&2
+    exit 1
+fi
+
+pyver="$($PY -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+reqsum="$(cksum < "$APP/requirements.txt" | cut -d' ' -f1,2)"
+
+# A new Python version needs a new environment. The same one only needs its packages brought up to date.
+if [ -x "$APP/venv/bin/python" ] && [ "$(cat "$APP/venv/.python" 2>/dev/null)" != "$pyver" ]; then
+    rm -rf "$APP/venv"
+fi
+if [ ! -x "$APP/venv/bin/python" ]; then
+    "$PY" -m venv "$APP/venv"
+    echo "$pyver" > "$APP/venv/.python"
+    rm -f "$APP/venv/.requirements"
+fi
+if [ "$(cat "$APP/venv/.requirements" 2>/dev/null)" = "$reqsum" ]; then
+    echo "miso-chat: the Python environment is up to date"
+    exit 0
+fi
+"$APP/venv/bin/python" -m pip install --disable-pip-version-check --no-cache-dir -r "$APP/requirements.txt"
+echo "$reqsum" > "$APP/venv/.requirements"
