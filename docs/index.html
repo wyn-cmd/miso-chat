@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en" data-look="moon" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Miso Chat - Self-hosted roleplay chat app</title>
+  <meta name="description" content="Miso Chat is a self-hosted roleplay chat app for Gemini, DeepSeek, OpenRouter, local models and Claude Code with Mind Palace lorebooks, multi-account controls and four themes.">
+  <meta property="og:title" content="Miso Chat">
+  <meta property="og:description" content="Self-hosted roleplay chat with Mind Palace memory, multi-provider backends and four built-in themes.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://wyn-cmd.github.io/miso-chat/">
+  <meta property="og:image" content="https://wyn-cmd.github.io/miso-chat/screenshots/moonlit-desktop-chat.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" type="image/svg+xml" href="icon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wght@0,400..700;1,400&family=Inter:wght@400..700&family=JetBrains+Mono:wght@400..600&family=Young+Serif&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="site.css">
+  <script>
+    try {
+      var l = localStorage.getItem("miso_site_look");
+      var m = localStorage.getItem("miso_site_mode");
+      if (l === "moon" || l === "lantern" || l === "plexiglass" || l === "hyacinth") document.documentElement.dataset.look = l;
+      if (m === "light" || m === "dark") document.documentElement.dataset.theme = m;
+    } catch (e) {}
+  </script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a class="brand" href="#">
+        <img src="icon.svg" alt="Miso Chat icon">
+        <span>Miso Chat</span>
+        <span class="ver-pill">v1.8.2</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#looks">Looks</a>
+        <a href="#features">Features</a>
+        <a href="#install">Install</a>
+        <a href="https://github.com/wyn-cmd/miso-chat" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+      <div class="controls">
+        <button id="cycleLookBtn" class="ctrl-btn" type="button" title="Cycle through the four Miso Chat themes">
+          <span class="swatch-dot" aria-hidden="true"></span>
+          <span>Next theme</span>
+        </button>
+        <div class="theme-control">
+          <button id="lookMenuBtn" class="ctrl-btn" type="button" aria-haspopup="menu" aria-expanded="false">
+            <span id="lookBtnLabel">Moonlit</span>
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <path d="M2.5 4.5L6 8l3.5-3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+          <div id="lookMenu" class="theme-menu" role="menu" hidden>
+            <button class="theme-opt" type="button" role="menuitemradio" aria-checked="true" data-pick-look="moon">
+              <div>Moonlit<small>Slate and silver-teal</small></div>
+              <span class="opt-swatches"><i style="background:#0b1016"></i><i style="background:#8fd3cc"></i></span>
+            </button>
+            <button class="theme-opt" type="button" role="menuitemradio" aria-checked="false" data-pick-look="lantern">
+              <div>Lantern<small>Warm soot, washi and amber</small></div>
+              <span class="opt-swatches"><i style="background:#191410"></i><i style="background:#e9b25a"></i></span>
+            </button>
+            <button class="theme-opt" type="button" role="menuitemradio" aria-checked="false" data-pick-look="plexiglass">
+              <div>Plexiglass<small>Frosted panes and blue orbs</small></div>
+              <span class="opt-swatches"><i style="background:#f4f9ff"></i><i style="background:#2f9fd8"></i></span>
+            </button>
+            <button class="theme-opt" type="button" role="menuitemradio" aria-checked="false" data-pick-look="hyacinth">
+              <div>Hyacinth<small>Classic 1.4.1 midnight</small></div>
+              <span class="opt-swatches"><i style="background:#020307"></i><i style="background:#4cc4ff"></i></span>
+            </button>
+          </div>
+        </div>
+        <button id="modeToggle" class="ctrl-btn icon-only" type="button" aria-label="Switch to light mode" title="Switch to light mode">
+          <svg class="icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+          </svg>
+          <svg class="icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="wrap hero-grid">
+        <div>
+          <p class="eyebrow">Self-hosted roleplay chat</p>
+          <h1>Roleplay chat with real memory, built for your own machine.</h1>
+          <p class="lead">
+            Miso Chat runs locally or on a private server for one person or a small group of friends.
+            Bring Gemini, DeepSeek, OpenRouter, a local OpenAI-compatible server, Claude Code or opencode,
+            and keep every character, memory bank and chat history under your own roof.
+          </p>
+          <div class="cta-row">
+            <a class="btn btn-primary" href="https://github.com/wyn-cmd/miso-chat/releases/latest" target="_blank" rel="noopener noreferrer">Download v1.8.2</a>
+            <a class="btn btn-ghost" href="#install">Install guide</a>
+            <a class="btn btn-ghost" href="https://github.com/wyn-cmd/miso-chat" target="_blank" rel="noopener noreferrer">Source on GitHub</a>
+          </div>
+          <div class="quick-themes" role="group" aria-label="Try a theme">
+            <span>Try this page in</span>
+            <button class="pill-btn" type="button" data-pick-look="moon" aria-pressed="true">Moonlit</button>
+            <button class="pill-btn" type="button" data-pick-look="lantern" aria-pressed="false">Lantern</button>
+            <button class="pill-btn" type="button" data-pick-look="plexiglass" aria-pressed="false">Plexiglass</button>
+            <button class="pill-btn" type="button" data-pick-look="hyacinth" aria-pressed="false">Hyacinth</button>
+          </div>
+        </div>
+
+        <div class="preview-card">
+          <div class="preview-bar">
+            <span id="previewLabel" class="preview-label">Moonlit / chat (desktop)</span>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <div class="seg" role="group" aria-label="Screen">
+                <button type="button" data-view="chat" aria-pressed="true">Chat</button>
+                <button type="button" data-view="home" aria-pressed="false">Home</button>
+                <button type="button" data-view="settings" aria-pressed="false">Settings</button>
+              </div>
+              <div class="seg" role="group" aria-label="Device">
+                <button type="button" data-device="desktop" aria-pressed="true">Desktop</button>
+                <button type="button" data-device="phone" aria-pressed="false">Phone</button>
+              </div>
+            </div>
+          </div>
+          <div id="previewStage" class="preview-stage">
+            <img id="previewImg" src="screenshots/moonlit-desktop-chat.png" alt="Moonlit theme chat view on desktop">
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="looks">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <h2>Four built-in looks, dark and light.</h2>
+            <p class="section-sub">Click any look below to preview the real interface and restyle this entire page on the spot.</p>
+          </div>
+        </div>
+        <div class="looks-grid">
+          <button class="look-card" type="button" data-pick-look="moon" aria-pressed="true">
+            <img src="screenshots/moonlit-desktop-home.png" alt="Moonlit home screenshot" loading="lazy">
+            <span class="look-title"><span>Moonlit</span><span class="opt-swatches"><i style="background:#0b1016"></i><i style="background:#8fd3cc"></i></span></span>
+            <p>The default look. Cool slate surfaces, tonal elevation without heavy shadows, and silver-teal highlights.</p>
+          </button>
+          <button class="look-card" type="button" data-pick-look="lantern" aria-pressed="false">
+            <img src="screenshots/lantern-desktop-home.png" alt="Lantern home screenshot" loading="lazy">
+            <span class="look-title"><span>Lantern</span><span class="opt-swatches"><i style="background:#191410"></i><i style="background:#e9b25a"></i></span></span>
+            <p>An editorial reading room. Warm soot and washi paper, Young Serif display type, sharp corners and amber lamp glow.</p>
+          </button>
+          <button class="look-card" type="button" data-pick-look="plexiglass" aria-pressed="false">
+            <img src="screenshots/dusk-desktop-home.png" alt="Plexiglass home screenshot" loading="lazy">
+            <span class="look-title"><span>Plexiglass</span><span class="opt-swatches"><i style="background:#f4f9ff"></i><i style="background:#2f9fd8"></i></span></span>
+            <p>Frosted glass panes with soft specular edges floating over glowing blue orbs, adapted for both bright and midnight rooms.</p>
+          </button>
+          <button class="look-card" type="button" data-pick-look="hyacinth" aria-pressed="false">
+            <img src="screenshots/hyacinth-desktop-home.png" alt="Hyacinth home screenshot" loading="lazy">
+            <span class="look-title"><span>Hyacinth</span><span class="opt-swatches"><i style="background:#020307"></i><i style="background:#4cc4ff"></i></span></span>
+            <p>The classic 1.4.1 layout. Crisp midnight surfaces, Inter typography, and bright sky and violet accents.</p>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <section id="features">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <h2>Built for long stories, not one-off prompts.</h2>
+            <p class="section-sub">Everything runs in a single Python and FastAPI server with SQLite and plain files you can inspect, back up or edit.</p>
+          </div>
+        </div>
+        <div class="feat-grid">
+          <article class="feat-card">
+            <span class="feat-tag">BACKENDS</span>
+            <h3>Multiple model providers</h3>
+            <p>Connect Gemini out of the box and add DeepSeek, OpenRouter free models, local OpenAI-compatible servers, Claude Code or opencode from the admin page.</p>
+          </article>
+          <article class="feat-card">
+            <span class="feat-tag">MEMORY</span>
+            <h3>Mind Palace and living memory</h3>
+            <p>Keyword-triggered lorebook entries, automatic memory bank updates, episodic recall, story bibles, dreams and near-lossless token quenching keep long chats coherent.</p>
+          </article>
+          <article class="feat-card">
+            <span class="feat-tag">WORLDS</span>
+            <h3>Solo, groups, novels and branches</h3>
+            <p>Run multi-character group chats with an automatic director, write long-form prose in novel mode, branch any message into an alternate timeline and swipe regenerations.</p>
+          </article>
+          <article class="feat-card">
+            <span class="feat-tag">MEDIA</span>
+            <h3>Voice calls, music and scenes</h3>
+            <p>Talk aloud through local or OpenAI-style speech servers, attach looping character theme music, describe uploaded images and generate scene art into a private gallery.</p>
+          </article>
+          <article class="feat-card">
+            <span class="feat-tag">ACCOUNTS</span>
+            <h3>Multi-account with guardrails</h3>
+            <p>Each account keeps separate chat history, personas and settings. Admins get request caps, token budgets, tiers, 2FA sign-in, usage stats and streaming encrypted backups.</p>
+          </article>
+          <article class="feat-card">
+            <span class="feat-tag">CLIENTS</span>
+            <h3>Browser, desktop app and terminal</h3>
+            <p>Open it from any phone or desktop browser, install the packaged Windows, macOS or Linux desktop app, or chat from a terminal with the bundled remote client.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="install">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <h2>Run it how you like.</h2>
+            <p class="section-sub">Pick the desktop installer, Docker Compose, Linux packages or a plain Python virtual environment.</p>
+          </div>
+        </div>
+        <div class="install-box">
+          <div class="install-tabs" role="tablist" aria-label="Install methods">
+            <button class="tab-btn" type="button" role="tab" aria-selected="true" data-tab="desktop">Desktop App</button>
+            <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="docker">Docker</button>
+            <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="packages">Linux (.deb / .rpm)</button>
+            <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="source">From Source</button>
+          </div>
+
+          <div id="panel-desktop" class="install-panel" role="tabpanel">
+            <p>Download the Windows NSIS installer, macOS app or Linux AppImage straight from the latest GitHub release. Add your Gemini API key when prompted on first launch.</p>
+            <div class="cta-row" style="margin-bottom:0;">
+              <a class="btn btn-primary" href="https://github.com/wyn-cmd/miso-chat/releases/latest" target="_blank" rel="noopener noreferrer">Open latest release</a>
+            </div>
+          </div>
+
+          <div id="panel-docker" class="install-panel" role="tabpanel" hidden>
+            <p>The container image bundles Python, ffmpeg and Tesseract OCR. All state lives in one named volume.</p>
+            <div class="code-wrap">
+              <button class="copy-btn" type="button">Copy</button>
+              <pre>cp .env.example .env
+# add your GEMINI_API_KEY to .env
+docker compose up -d</pre>
+            </div>
+          </div>
+
+          <div id="panel-packages" class="install-panel" role="tabpanel" hidden>
+            <p>Install the server package on Debian, Ubuntu, Fedora or RHEL-based distributions with systemd integration included.</p>
+            <div class="code-wrap">
+              <button class="copy-btn" type="button">Copy</button>
+              <pre># Debian / Ubuntu
+sudo apt install ./miso-chat_1.8.2_all.deb
+
+# Fedora / RPM
+sudo dnf install ./miso-chat-1.8.2-1.noarch.rpm</pre>
+            </div>
+          </div>
+
+          <div id="panel-source" class="install-panel" role="tabpanel" hidden>
+            <p>Requires Python 3.11 or newer. Clone the repository, install dependencies and launch uvicorn.</p>
+            <div class="code-wrap">
+              <button class="copy-btn" type="button">Copy</button>
+              <pre>python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+python -m uvicorn web.app:make_app --factory --host 127.0.0.1 --port 8000</pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap footer-inner">
+      <div>
+        <strong style="color:var(--ink);">Miso Chat</strong> (MIT License)<br>
+        A personal self-hosted project built for one machine or a private network.
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/wyn-cmd/miso-chat" target="_blank" rel="noopener noreferrer">Repository</a>
+        <a href="https://github.com/wyn-cmd/miso-chat/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+        <a href="https://github.com/wyn-cmd/miso-chat/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Changelog</a>
+        <a href="https://github.com/wyn-cmd/miso-chat/blob/main/docs/DOCKER.md" target="_blank" rel="noopener noreferrer">Docker guide</a>
+        <a href="https://github.com/wyn-cmd/miso-chat/blob/main/docs/PACKAGES.md" target="_blank" rel="noopener noreferrer">Package guide</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="site.js"></script>
+</body>
+</html>
