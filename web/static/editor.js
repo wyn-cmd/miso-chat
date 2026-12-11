@@ -1064,9 +1064,12 @@ async function previewVoice() {
     }
     const audio = new Audio(URL.createObjectURL(await r.blob()));
     voicePreviewAudio = audio;
-    audio.addEventListener("ended", () => { if (voicePreviewAudio === audio) stopVoicePreview(); });
+    const cleanup = () => { if (voicePreviewAudio === audio) stopVoicePreview(); };
+    audio.addEventListener("ended", cleanup);
+    audio.addEventListener("error", cleanup);
     await audio.play();
   } catch (err) {
+    stopVoicePreview();
     $("edVoiceErr").textContent = err.message;
   } finally {
     btn.disabled = false;

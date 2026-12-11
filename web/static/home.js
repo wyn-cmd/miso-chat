@@ -14,6 +14,8 @@ const PAGE_SIZE = 50;        // search results shown at a time; Next and Previou
 let page = 1;
 
 async function init() {
+  // Fetch /api/me and /api/characters in parallel to cut an RTT off initial load.
+  const charsPromise = api("GET", "/api/characters").catch((err) => ({ __err: err }));
   let me;
   try {
     me = await api("GET", "/api/me");
@@ -27,20 +29,28 @@ async function init() {
   renderSideProfile(me);
   if (me.avatar_shape) applyAvatarShape(me.avatar_shape);
   if (me.is_admin) $("adminLink").hidden = false;
-  await loadCards();
+  await loadCards(charsPromise);
 }
 
-async function loadCards() {
+function indexCards(cards) {
+  for (const c of cards) {
+    c._hay = norm([c.name, c.creator, c.headline, c.info].join("\n"));
+  }
+  return cards;
+}
+
+async function loadCards(prefetched) {
   let data;
   try {
-    data = await api("GET", "/api/characters");
+    data = prefetched ? await prefetched : await api("GET", "/api/characters");
+    if (data && data.__err) throw data.__err;
   } catch (err) {
     $("homeErr").textContent = err.message;
     return;
   }
   $("homeErr").textContent = "";
   renderSidebar(data);
-  allCards = data.cards || [];
+  allCards = indexCards(data.cards || []);
   allRecs = data.recommended || [];
   renderTagFilter();
   renderRelationshipFilters();
@@ -48,7 +58,7 @@ async function loadCards() {
   // Profiles are written in the background; check back while any are still pending.
   if (allCards.some((c) => c.pending) && polls < POLL_LIMIT) {
     polls += 1;
-    setTimeout(loadCards, POLL_MS);
+    setTimeout(() => loadCards(), POLL_MS);
   }
 }
 
@@ -131,9 +141,20 @@ $("logoutBtn").addEventListener("click", async () => {
   location.href = "/login";
 });
 
+let lastUnreadPoll = Date.now();
 init();
 refreshUnread();
-setInterval(refreshUnread, 60000);
+setInterval(() => {
+  if (document.hidden) return;
+  lastUnreadPoll = Date.now();
+  refreshUnread();
+}, 60000);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && Date.now() - lastUnreadPoll >= 60000) {
+    lastUnreadPoll = Date.now();
+    refreshUnread();
+  }
+});
 
 // Lower-case, accent-free text, so "pokemon" finds "Pokémon".
 function norm(s) {
@@ -141,7 +162,8 @@ function norm(s) {
 }
 
 function matchesSearch(card, terms) {
-  const hay = norm([card.name, card.creator, card.headline, card.info].join("\n"));
+  if (!terms.length) return true;
+  const hay = card._hay !== undefined ? card._hay : norm([card.name, card.creator, card.headline, card.info].join("\n"));
   return terms.every((t) => hay.includes(t));
 }
 
@@ -241,7 +263,11 @@ $("relTypeFilter").addEventListener("change", (e) => { relTypeFilter = e.target.
 $("relTrustFilter").addEventListener("change", (e) => { relTrustFilter = e.target.value; page = 1; renderTagFilter(); applyFilters(); });
 $("relAffectionFilter").addEventListener("change", (e) => { relAffectionFilter = e.target.value; page = 1; renderTagFilter(); applyFilters(); });
 
-$("homeSearch").addEventListener("input", () => { page = 1; applyFilters(); });
+let searchTimer = null;
+$("homeSearch").addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => { page = 1; applyFilters(); }, 150);
+});
 $("favOnly").addEventListener("click", () => {
   favOnly = !favOnly;
   $("favOnly").setAttribute("aria-pressed", String(favOnly));
@@ -253,7 +279,7 @@ $("favOnly").addEventListener("click", () => {
 // Re-read the characters after a favourite changes, so the sidebar, cards and search all agree.
 async function refreshAll() {
   const data = await api("GET", "/api/characters");
-  allCards = data.cards || [];
+  allCards = indexCards(data.cards || []);
   renderSidebar(data);
   renderRelationshipFilters();
   applyFilters();

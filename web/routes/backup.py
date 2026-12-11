@@ -1,12 +1,14 @@
 # Admin backups.
+import os
 import time
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import Response
+from fastapi.responses import FileResponse
+from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from web import backup, secure
 
 from web.app import (
-    _build_backup,
+    _build_backup_file,
     _check_session_code,
     _csrf,
     _read_body,
@@ -67,12 +69,24 @@ def build(ctx):
             _session_miss(user, "Wrong backup password.")
         _session_code_fails.pop(user["id"], None)
         try:
-            blob = await run_in_threadpool(_build_backup, st, kind, pw)
+            out_path = await run_in_threadpool(_build_backup_file, st, kind, pw)
         except backup.BackupError as err:
             raise HTTPException(413, str(err))
         log(f"{kind} backup made by {user['username']}")
         name = f"miso-{kind}-backup-{time.strftime('%Y%m%d-%H%M')}.mbk"
-        return Response(content=blob, media_type="application/octet-stream",
-                        headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+
+        def _cleanup(p):
+            try:
+                os.unlink(p)
+            except OSError:
+                pass
+
+        return FileResponse(
+            out_path,
+            media_type="application/octet-stream",
+            filename=name,
+            headers={"Cache-Control": "no-store"},
+            background=BackgroundTask(_cleanup, out_path),
+        )
 
     return router

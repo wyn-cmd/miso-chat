@@ -22,6 +22,7 @@ import socket
 import subprocess
 import tempfile
 import threading
+import re
 import time
 from types import SimpleNamespace
 import urllib.error
@@ -38,6 +39,59 @@ OPENROUTER_DOWN_RETRY = 60    # seconds before an unreachable or spent OpenRoute
 TIMEOUT = 180
 PREFIXES = {"deepseek:": "deepseek", "local:": "local", "claude:": "claude", "openrouter:": "openrouter",
             "opencode:": "opencode"}
+
+_MODEL_VER_RE = re.compile(r"claude-(?:\w+-)?(\d+(?:\.\d+)?)")
+_OPENROUTER_BLOCKED_EXACT = frozenset({
+    "kt/midm-k-3.0-pro", "mancer/weaver", "meituan/longcat-2.0",
+    "meta-llama/llama-3.1-70b-instruct", "meta-llama/llama-3.1-8b-instruct",
+    "meta-llama/llama-3.2-1b-instruct", "meta-llama/llama-3.2-3b-instruct",
+    "meta-llama/llama-3.3-70b-instruct", "meta-llama/llama-4-maverick",
+    "meta-llama/llama-4-scout", "inference-net/schematron-v2-turbo",
+    "inference-net/schematron-v2-small",
+    "meta/muse-ember", "meta/muse-glimmer-30b", "meta/muse-spark-1.1",
+    "meta/muse-spark-1.2", "meta/muse-spark-1.3", "meta/muse-spark-open",
+    "meta/muse-wonder", "microsoft/phi-4", "minimax/minimax-m2.5",
+    "minimax/minimax-m2.7", "minimax/minimax-m3", "minimax/minimax-m3.1-flash",
+    "minimax/minimax-m3:batch", "mistralai/codestral-2508", "mistralai/devstral-2512",
+    "moondream/moondream3-preview", "moondream/moondream3.1-9b-a2b",
+    "morph/morph-v3-fast", "morph/morph-v3-large", "motif-technologies/motif-3",
+    "mistralai/ministral-14b-2512", "mistralai/ministral-3b-2512", "mistralai/ministral-8b-2512",
+    "mistralai/mistral-large", "mistralai/mistral-large-2407", "mistralai/mistral-large-2512",
+    "mistralai/mistral-large-4-0", "mistralai/mistral-medium-3", "mistralai/mistral-medium-3-5",
+    "mistralai/mistral-medium-3-5:batch", "mistralai/mistral-medium-3.1", "mistralai/mistral-nemo",
+    "mistralai/mistral-saba", "mistralai/mistral-small-24b-instruct-2501",
+    "mistralai/mistral-small-2603", "mistralai/mistral-small-3.1-24b-instruct",
+    "mistralai/mistral-small-3.2-24b-instruct", "mistralai/mixtral-8x22b-instruct",
+    "mistralai/voxtral-small-24b-2507",
+    "nex-agi/nex-n2.5-mini", "nex-agi/nex-n2.5-pro", "nex-agi/nex-n2.6",
+    "nvidia/nemotron-3-nano-30b-a3b", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+    "nvidia/nemotron-3.5-super-vl", "nvidia/switchyard",
+    "openrouter/bodybuilder", "openrouter/free", "openrouter/fusion", "openrouter/pareto-code",
+    "particle-ai/particle-1", "particle-ai/particle-1:free",
+    "perceptron/perceptron-mk1", "perceptron/perceptron-mk1.5",
+    "perplexity/sonar", "perplexity/sonar-deep-research", "perplexity/sonar-pro",
+    "perplexity/sonar-pro-search", "perplexity/sonar-reasoning-pro",
+    "prism-ml/ternary-bonsai-2-27b", "prism-ml/ternary-bonsai-2-9b",
+    "qwen/qwen-2.5-coder-32b-instruct", "qwen/qwen3-coder", "qwen/qwen3-coder-30b-a3b-instruct",
+    "qwen/qwen3-coder-flash", "qwen/qwen3-coder-next", "qwen/qwen2.5-vl-72b-instruct",
+    "qwen/qwen3-vl-235b-a22b-instruct", "qwen/qwen3-vl-30b-a3b-instruct",
+    "qwen/qwen3-vl-30b-a3b-thinking", "qwen/qwen3-vl-8b-instruct",
+    "qwen/qwen3.8-omni-flash",
+    "moonshotai/kimi-k2.7-code", "openai/gpt-5.1-codex", "openai/gpt-5.1-codex-max",
+    "openai/gpt-5.1-codex-mini", "openai/gpt-5.2-codex", "openai/gpt-5.3-codex",
+    "recursive/flint-v1.0", "reflection/beam-1.0-501b-a23b", "rekaai/reka-edge", "rekaai/reka-flash-3",
+    "relace/relace-apply-3", "relace/relace-search", "ricursiveai/ripple-65b-preview",
+    "sakana/fugu-max", "sakana/fugu-ultra", "sakana/fugu-ultra-v2", "scaledown/extract", "scaledown/summarize",
+    "stepfun/step-3.5-flash", "stepfun/step-3.7-flash", "stepfun/step-5-preview",
+    "tencent/hunyuan-a13b-instruct", "tencent/hy-mt2-1.8b", "tencent/hy-mt2-30b-a3b",
+    "tencent/hy-mt2-7b", "tencent/hy3", "tencent/hy3-preview", "tencent/hy4", "tencent/hy4-preview",
+    "thinkingmachines/inkling", "thinkingmachines/inkling-2-small", "thinkingmachines/inkling-2-small:free",
+    "thinkingmachines/inkling-small", "thinkingmachines/inkling-small:batch", "typesafe/jev-router",
+    "unbiased/pareto-26.10", "unbiased/pareto-26.10-preview", "unbiased/pareto-26.9",
+    "upstage/solar-mini4", "writer/palmyra-x5",
+    "z-ai/glm-4.5v", "z-ai/glm-4.6v", "z-ai/glm-5v-turbo", "z-ai/glm-5.3-flash:batch",
+    "z-ai/glm-5.3:batch",
+})
 
 
 class BackendError(RuntimeError):
@@ -157,6 +211,12 @@ class OpenAIStyleClient:
         self._models = None           # (fetched_at, [ids]) for style 'openrouter'
         self._down_until = 0          # style 'openrouter': no model list is fetched again before this time
         self._free_lock = threading.Lock()
+        self._http = None
+        try:
+            import httpx
+            self._http = httpx.Client(timeout=TIMEOUT)
+        except Exception:
+            self._http = None
 
     def headers(self, key=None):
         h = {"Content-Type": "application/json"}
@@ -208,24 +268,65 @@ class OpenAIStyleClient:
 
     def _open_once(self, path, body, method, timeout, key):
         data = json.dumps(body).encode("utf-8") if body is not None else None
-        req = urllib.request.Request(self.base + path, data=data, headers=self.headers(key), method=method)
+        headers = self.headers(key)
+        if self._http is not None:
+            return self._open_httpx(path, data, headers, method, timeout)
+        req = urllib.request.Request(self.base + path, data=data, headers=headers, method=method)
         try:
             return urllib.request.urlopen(req, timeout=timeout)
         except urllib.error.HTTPError as e:
-            detail = e.read().decode("utf-8", "replace")[:300]
-            if self.style == "openrouter" and e.code in (401, 402, 403, 429):
-                now = time.time()
-                low = detail.lower()
-                if e.code == 429:
-                    # The daily free limit resets at midnight UTC. A per-minute limit clears within a minute.
-                    daily = "per-day" in low or "per day" in low or "daily" in low
-                    until = _next_utc_midnight(now) if daily else now + 60
-                else:
-                    until = now + 3600    # a bad key or one out of credit is retried in an hour
-                raise KeyRejected(f"HTTP {e.code}: {detail[:120]}", until) from None
-            raise BackendError(f"{self.label} answered HTTP {e.code}: {detail}") from None
+            try:
+                detail = e.read().decode("utf-8", "replace")[:300]
+            finally:
+                e.close()
+            self._raise_http_error(e.code, detail)
         except (urllib.error.URLError, OSError) as e:
             raise BackendError(f"{self.label} is unreachable ({e.__class__.__name__})") from None
+
+    def _raise_http_error(self, code, detail):
+        if self.style == "openrouter" and code in (401, 402, 403, 429):
+            now = time.time()
+            low = detail.lower()
+            if code == 429:
+                # The daily free limit resets at midnight UTC. A per-minute limit clears within a minute.
+                daily = "per-day" in low or "per day" in low or "daily" in low
+                until = _next_utc_midnight(now) if daily else now + 60
+            else:
+                until = now + 3600    # a bad key or one out of credit is retried in an hour
+            raise KeyRejected(f"HTTP {code}: {detail[:120]}", until) from None
+        raise BackendError(f"{self.label} answered HTTP {code}: {detail}") from None
+
+    def _open_httpx(self, path, data, headers, method, timeout):
+        # Pooled HTTP/TLS connection wrapper matching urllib's context-manager + read()/iter-lines interface.
+        import httpx
+        url = self.base + path
+        try:
+            cm = self._http.stream(method, url, content=data, headers=headers, timeout=timeout)
+            resp = cm.__enter__()
+        except httpx.HTTPError as e:
+            raise BackendError(f"{self.label} is unreachable ({e.__class__.__name__})") from None
+        if resp.status_code >= 400:
+            try:
+                detail = resp.read().decode("utf-8", "replace")[:300]
+            finally:
+                cm.__exit__(None, None, None)
+            self._raise_http_error(resp.status_code, detail)
+
+        class _StreamResp:
+            def __enter__(self_r):
+                return self_r
+
+            def __exit__(self_r, exc_type, exc, tb):
+                cm.__exit__(exc_type, exc, tb)
+
+            def read(self_r):
+                return resp.read()
+
+            def __iter__(self_r):
+                for line in resp.iter_lines():
+                    yield (line + "\n").encode("utf-8")
+
+        return _StreamResp()
 
     # Every OpenRouter text model that costs nothing for both prompt and reply. The list is reused for
     # OPENROUTER_LIST_TTL seconds. OpenRouter counts as off when it cannot be reached or when every key is spent
@@ -291,59 +392,7 @@ class OpenAIStyleClient:
                     continue
                 if low.startswith("inclusionai/ling-"):
                     continue
-                # Drop models that are not good for roleplay, by exact id (and any variant).
-                blocked_exact = {
-                    "kt/midm-k-3.0-pro", "mancer/weaver", "meituan/longcat-2.0",
-                    "meta-llama/llama-3.1-70b-instruct", "meta-llama/llama-3.1-8b-instruct",
-                    "meta-llama/llama-3.2-1b-instruct", "meta-llama/llama-3.2-3b-instruct",
-                    "meta-llama/llama-3.3-70b-instruct", "meta-llama/llama-4-maverick",
-                    "meta-llama/llama-4-scout", "inference-net/schematron-v2-turbo",
-                    "inference-net/schematron-v2-small",
-                    "meta/muse-ember", "meta/muse-glimmer-30b", "meta/muse-spark-1.1",
-                    "meta/muse-spark-1.2", "meta/muse-spark-1.3", "meta/muse-spark-open",
-                    "meta/muse-wonder", "microsoft/phi-4", "minimax/minimax-m2.5",
-                    "minimax/minimax-m2.7", "minimax/minimax-m3", "minimax/minimax-m3.1-flash",
-                    "minimax/minimax-m3:batch", "mistralai/codestral-2508", "mistralai/devstral-2512",
-                    "moondream/moondream3-preview", "moondream/moondream3.1-9b-a2b",
-                    "morph/morph-v3-fast", "morph/morph-v3-large", "motif-technologies/motif-3",
-                    "mistralai/ministral-14b-2512", "mistralai/ministral-3b-2512", "mistralai/ministral-8b-2512",
-                    "mistralai/mistral-large", "mistralai/mistral-large-2407", "mistralai/mistral-large-2512",
-                    "mistralai/mistral-large-4-0", "mistralai/mistral-medium-3", "mistralai/mistral-medium-3-5",
-                    "mistralai/mistral-medium-3-5:batch", "mistralai/mistral-medium-3.1", "mistralai/mistral-nemo",
-                    "mistralai/mistral-saba", "mistralai/mistral-small-24b-instruct-2501",
-                    "mistralai/mistral-small-2603", "mistralai/mistral-small-3.1-24b-instruct",
-                    "mistralai/mistral-small-3.2-24b-instruct", "mistralai/mixtral-8x22b-instruct",
-                    "mistralai/voxtral-small-24b-2507",
-                    "nex-agi/nex-n2.5-mini", "nex-agi/nex-n2.5-pro", "nex-agi/nex-n2.6",
-                    "nvidia/nemotron-3-nano-30b-a3b", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
-                    "nvidia/nemotron-3.5-super-vl", "nvidia/switchyard",
-                    "openrouter/bodybuilder", "openrouter/free", "openrouter/fusion", "openrouter/pareto-code",
-                    "particle-ai/particle-1", "particle-ai/particle-1:free",
-                    "perceptron/perceptron-mk1", "perceptron/perceptron-mk1.5",
-                    "perplexity/sonar", "perplexity/sonar-deep-research", "perplexity/sonar-pro",
-                    "perplexity/sonar-pro-search", "perplexity/sonar-reasoning-pro",
-                    "prism-ml/ternary-bonsai-2-27b", "prism-ml/ternary-bonsai-2-9b",
-                    "qwen/qwen-2.5-coder-32b-instruct", "qwen/qwen3-coder", "qwen/qwen3-coder-30b-a3b-instruct",
-                    "qwen/qwen3-coder-flash", "qwen/qwen3-coder-next", "qwen/qwen2.5-vl-72b-instruct",
-                    "qwen/qwen3-vl-235b-a22b-instruct", "qwen/qwen3-vl-30b-a3b-instruct",
-                    "qwen/qwen3-vl-30b-a3b-thinking", "qwen/qwen3-vl-8b-instruct",
-                    "qwen/qwen3.8-omni-flash",
-                    "moonshotai/kimi-k2.7-code", "openai/gpt-5.1-codex", "openai/gpt-5.1-codex-max",
-                    "openai/gpt-5.1-codex-mini", "openai/gpt-5.2-codex", "openai/gpt-5.3-codex",
-                    "recursive/flint-v1.0", "reflection/beam-1.0-501b-a23b", "rekaai/reka-edge", "rekaai/reka-flash-3",
-                    "relace/relace-apply-3", "relace/relace-search", "ricursiveai/ripple-65b-preview",
-                    "sakana/fugu-max", "sakana/fugu-ultra", "sakana/fugu-ultra-v2", "scaledown/extract", "scaledown/summarize",
-                    "stepfun/step-3.5-flash", "stepfun/step-3.7-flash", "stepfun/step-5-preview",
-                    "tencent/hunyuan-a13b-instruct", "tencent/hy-mt2-1.8b", "tencent/hy-mt2-30b-a3b",
-                    "tencent/hy-mt2-7b", "tencent/hy3", "tencent/hy3-preview", "tencent/hy4", "tencent/hy4-preview",
-                    "thinkingmachines/inkling", "thinkingmachines/inkling-2-small", "thinkingmachines/inkling-2-small:free",
-                    "thinkingmachines/inkling-small", "thinkingmachines/inkling-small:batch", "typesafe/jev-router",
-                    "unbiased/pareto-26.10", "unbiased/pareto-26.10-preview", "unbiased/pareto-26.9",
-                    "upstage/solar-mini4", "writer/palmyra-x5",
-                    "z-ai/glm-4.5v", "z-ai/glm-4.6v", "z-ai/glm-5v-turbo", "z-ai/glm-5.3-flash:batch",
-                    "z-ai/glm-5.3:batch",
-                }
-                if low.split(":")[0] in blocked_exact:
+                if low.split(":")[0] in _OPENROUTER_BLOCKED_EXACT:
                     continue
                 # Drop the code-focused Cohere model and batch-only variants, which are not for live chat.
                 if "north-mini-code" in low:
@@ -364,8 +413,7 @@ class OpenAIStyleClient:
                     continue
                 # Anthropic: only newer models (5.x and up) are kept.
                 if low.startswith("anthropic/"):
-                    import re as _re
-                    mm = _re.search(r"claude-(?:\w+-)?(\d+(?:\.\d+)?)", low)
+                    mm = _MODEL_VER_RE.search(low)
                     ver = float(mm.group(1)) if mm else 0.0
                     if ver < 5.0:
                         continue
@@ -380,7 +428,7 @@ class OpenAIStyleClient:
         if self.style == "openrouter":
             return self._openrouter_models()
         try:
-            with self.open("/models", method="GET") as r:
+            with self.open("/models", method="GET", timeout=OPENROUTER_LIST_TIMEOUT) as r:
                 data = json.loads(r.read().decode("utf-8"))
             return [m["id"] for m in data.get("data", []) if isinstance(m, dict) and m.get("id")]
         except BackendError:
@@ -521,15 +569,13 @@ class ClaudeCodeChat:
         self.history = contents_to_messages(history)
 
     def _prompt(self, text):
+        # System instructions are passed via --system-prompt-file, so do not duplicate them in stdin.
         parts = []
-        if self.system:
-            parts.append("Instructions for this roleplay. Follow them, and reply only in character, "
-                         "with no preamble or commentary:\n" + self.system)
         if self.history:
             convo = "\n\n".join(("User: " if m["role"] == "user" else "Assistant: ") + m["content"]
                                 for m in self.history)
             parts.append("Earlier conversation:\n" + convo)
-        parts.append("Reply to the latest message below.\n\nUser: " + text)
+        parts.append("Reply only in character to the latest message below.\n\nUser: " + text)
         return "\n\n".join(parts)
 
     def _run(self, text):
@@ -546,8 +592,25 @@ class ClaudeCodeChat:
         try:
             proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                     cwd=self.client.workdir, text=True, encoding="utf-8", errors="replace")
-            proc.stdin.write(self._prompt(text))
-            proc.stdin.close()
+            stderr_chunks = []
+
+            def _drain_stderr():
+                try:
+                    for chunk in iter(lambda: proc.stderr.read(4096), ""):
+                        stderr_chunks.append(chunk)
+                        if len(stderr_chunks) > 32:
+                            del stderr_chunks[:-16]
+                except Exception:
+                    pass
+
+            err_thread = threading.Thread(target=_drain_stderr, daemon=True)
+            err_thread.start()
+            try:
+                proc.stdin.write(self._prompt(text))
+                proc.stdin.close()
+            except BrokenPipeError:
+                pass
+            finished = False
             try:
                 for line in proc.stdout:
                     line = line.strip()
@@ -557,11 +620,27 @@ class ClaudeCodeChat:
                         yield json.loads(line)
                     except ValueError:
                         continue
+                finished = True
             finally:
-                rc = proc.wait(timeout=60)
-                err = (proc.stderr.read() or "").strip()
-                if rc != 0:
-                    raise BackendError(f"claude exited with code {rc}: {err[-300:]}")
+                if not finished and proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait()
+                else:
+                    rc = proc.wait(timeout=60)
+                    err_thread.join(timeout=2)
+                    if rc != 0:
+                        err = "".join(stderr_chunks).strip()
+                        raise BackendError(f"claude exited with code {rc}: {err[-300:]}")
+                for pipe in (proc.stdout, proc.stderr):
+                    try:
+                        if pipe:
+                            pipe.close()
+                    except OSError:
+                        pass
         finally:
             try:
                 os.remove(sys_path)
@@ -680,12 +759,14 @@ class _UsageChat:
         # The usage arrives on the last chunk the provider sends, so the figures are read as the chunks pass.
         start = time.time()
         usage = None
-        for chunk in self._chat.send_message_stream(*args, **kwargs):
-            found = getattr(chunk, "usage_metadata", None)
-            if found is not None:
-                usage = found
-            yield chunk
-        self._report(usage, time.time() - start)
+        try:
+            for chunk in self._chat.send_message_stream(*args, **kwargs):
+                found = getattr(chunk, "usage_metadata", None)
+                if found is not None:
+                    usage = found
+                yield chunk
+        finally:
+            self._report(usage, time.time() - start)
 
     def _report(self, usage, seconds):
         # A call that reports nothing is not counted. Cached tokens are part of the prompt, never more than it.
@@ -983,13 +1064,20 @@ class _OpencodeServer:
 
     def stop(self):
         proc, self.proc = self.proc, None
-        if proc is not None and proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(self.STOP_TIMEOUT)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
+        if proc is not None:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(self.STOP_TIMEOUT)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+            for pipe in (proc.stdout, proc.stderr, proc.stdin):
+                try:
+                    if pipe:
+                        pipe.close()
+                except OSError:
+                    pass
         if self.work:
             shutil.rmtree(self.work, ignore_errors=True)
             self.work = ""

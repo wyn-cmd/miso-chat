@@ -8,9 +8,11 @@ from web import gallery, providers, vision
 
 from web.app import (
     _chat_model_for,
+    _check_caps,
     _csrf,
-    _is_group_name,
     _read_body,
+    _read_body_limited,
+    _resolve_profile,
     _slot,
     provider_of,
     require,
@@ -28,15 +30,14 @@ def build(ctx):
         # fallback vision model.
         _csrf(request)
         user = require(request)
+        _check_caps(st, user)
         cfg = providers.load(st.data_dir)
         model = vision.choose_vision_model(_chat_model_for(st, user), cfg)
         if not model:
             raise HTTPException(400, "No vision model is connected on this server.")
-        raw = await request.body()
-        if len(raw) > vision.MAX_IMAGE_BYTES:
-            raise HTTPException(413, "Images can be up to 10 MB.")
+        raw = await _read_body_limited(request, vision.MAX_IMAGE_BYTES, "Images can be up to 10 MB.")
         try:
-            image, mime = vision.prepare_image(raw, request.headers.get("content-type", ""))
+            image, mime = await run_in_threadpool(vision.prepare_image, raw, request.headers.get("content-type", ""))
         except vision.BackendError as err:
             raise HTTPException(400, str(err))
         try:
@@ -55,6 +56,7 @@ def build(ctx):
         # account's gallery. The image model is the dedicated one from the admin provider settings.
         _csrf(request)
         user = require(request)
+        _check_caps(st, user)
         cfg = providers.load(st.data_dir)
         model = vision.image_model(cfg)
         if not model:
@@ -63,8 +65,9 @@ def build(ctx):
         name = str(body.get("character") or "").strip()
         if not name:
             raise HTTPException(400, "Open a character or group first.")
+        name, is_group = _resolve_profile(st, name, user)
         try:
-            slot = _slot(st, user, name, _is_group_name(st, name))
+            slot = await run_in_threadpool(_slot, st, user, name, is_group)
         except HTTPException:
             raise
         except Exception:
@@ -105,7 +108,9 @@ def build(ctx):
                 description = ""
         if not description:
             description = context[:300] or f"A scene with {engine.character_name}."
-        item = gallery.add(_gallery_dir(user), image, mime, engine.character_name, context, description)
+        item = await run_in_threadpool(
+            gallery.add, _gallery_dir(user), image, mime, engine.character_name, context, description
+        )
         return {"item": item, "url": f"/api/gallery/{item['id']}/image"}
 
     @router.get("/api/gallery")

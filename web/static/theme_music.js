@@ -428,7 +428,13 @@ const themeMusic = (function () {
   });
 
   window.addEventListener("pagehide", () => {
+    clearTimeout(fadeTimer);
+    clearTimeout(volTimer);
     if (audio) audio.pause();
+    if (ctx) {
+      try { ctx.close(); } catch (e) {}
+      ctx = null;
+    }
   });
 
   // A link to another page of this site fades the music out first, so it does not stop with a cut. Links that open

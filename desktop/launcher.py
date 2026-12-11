@@ -119,15 +119,17 @@ def seed_characters(char_root):
         pass
 
 
-def free_port(preferred):
-    # A free port on the loopback address. The shell reads the real port from the URL line, so a
-    # busy port is never a reason to fail.
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        try:
-            s.bind(("127.0.0.1", preferred or 0))
-            return s.getsockname()[1]
-        except OSError:
-            return 0
+def bind_loopback(preferred):
+    # Bind a listening socket on loopback directly and hand it to uvicorn, avoiding both the port-0
+    # mismatch when preferred is busy and any TOCTOU race between probing and binding.
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        s.bind(("127.0.0.1", preferred or 0))
+    except OSError:
+        s.bind(("127.0.0.1", 0))
+    s.listen(128)
+    return s, s.getsockname()[1]
 
 
 def wait_for_stdin_close():
@@ -190,11 +192,11 @@ def main(argv=None):
         print("MISO_ERROR=Cannot start Miso Chat: %s" % err, file=sys.stderr, flush=True)
         return 5
 
-    port = free_port(args.port)
+    sock, port = bind_loopback(args.port)
     config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning",
                             access_log=False, lifespan="off")
     server = uvicorn.Server(config)
-    thread = threading.Thread(target=server.run, name="server", daemon=True)
+    thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, name="server", daemon=True)
     thread.start()
 
     deadline = time.time() + 30

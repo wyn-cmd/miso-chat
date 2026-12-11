@@ -14,6 +14,7 @@ import json
 import time
 import random
 import copy
+import tempfile
 import threading
 import datetime
 from dataclasses import dataclass, field
@@ -214,9 +215,24 @@ def _read_text(path):
         return f.read()
 
 
+def _write_text_atomic(path, text):
+    parent = os.path.dirname(os.path.abspath(path))
+    os.makedirs(parent, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".miso-", suffix=TMP_SUFFIX, dir=parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def _write_json(path, data, **kw):
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, **kw)
+    _write_text_atomic(path, json.dumps(data, indent=2, **kw))
 
 
 def _read_json(path, default):
@@ -241,7 +257,7 @@ def _whole_word(word):
     return pat
 
 
-PROVIDER_PREFIXES = ("deepseek:", "local:", "claude:", "opencode:")
+PROVIDER_PREFIXES = tuple(llm_backends.PREFIXES)
 ZERO_BUDGET_OK = ("3.1-flash-lite",)   # verified to accept thinking_budget=0; other Gemini models are untested
 REASONING_LEVELS = ("low", "medium", "high")
 
@@ -360,11 +376,8 @@ def safety_settings():
 
 
 def _write_history(path, history):
-    # Write the history as it is. Regenerate and swipe remove turns in memory on purpose.
-    tmp = path + TMP_SUFFIX
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(history, f, indent=2, ensure_ascii=False)
-    os.replace(tmp, path)
+    # Write the history atomically through a unique temp file so concurrent saves never collide.
+    _write_json(path, history, ensure_ascii=False)
 
 
 # ---------------------------------------------------------------- trackers
@@ -1091,17 +1104,33 @@ class Engine:
 
     # ---- text helpers
 
+    def _compiled_sub(self, attr, pairs):
+        cached = getattr(self, attr, None)
+        if cached is not None and cached[0] == pairs:
+            return cached[1], cached[2]
+        if not pairs:
+            setattr(self, attr, (pairs, None, None))
+            return None, None
+        # Pairs are already ordered longest-first; one alternation regex replaces N full-text scans.
+        lookup = {src.lower(): dst for src, dst in pairs}
+        pat = re.compile(r"(?<![A-Za-z0-9])(?:" + "|".join(re.escape(src) for src, _ in pairs) + r")(?![A-Za-z0-9])",
+                         re.IGNORECASE)
+        setattr(self, attr, (pairs, pat, lookup))
+        return pat, lookup
+
     def restore(self, text):
         # Safe words back to the original wording, for display. Whole words only, longest phrase first.
-        for safe, spicy in self._spicy_pairs:
-            text = _whole_word(safe).sub(lambda m, s=spicy: s, text)
-        return text
+        pat, lookup = self._compiled_sub("_spicy_re", self._spicy_pairs)
+        if pat is None:
+            return text
+        return pat.sub(lambda m: lookup[m.group(0).lower()], text)
 
     def safe_text(self, text):
         # Original wording to safe words, before text goes to the model. Whole words only, longest first.
-        for spicy, safe in self._safe_pairs:
-            text = _whole_word(spicy).sub(lambda m, s=safe: s, text)
-        return text
+        pat, lookup = self._compiled_sub("_safe_re", self._safe_pairs)
+        if pat is None:
+            return text
+        return pat.sub(lambda m: lookup[m.group(0).lower()], text)
 
     def _recall_text(self):
         # Mind Palace matches and episodic memory for this turn, as one prompt block. Solo and group prompts share it.
@@ -1174,7 +1203,7 @@ class Engine:
         if key[0].isdigit():
             key = "gemini-" + key
         known = {m.lower(): m for m in self.fallback_models}
-        for prefix in ("deepseek:", "local:", "claude:", "openrouter:"):   # provider ids are exact, never guessed
+        for prefix in PROVIDER_PREFIXES:   # provider ids are exact, never guessed
             if key.startswith(prefix):
                 return raw.strip() if raw.strip().lower().startswith(prefix) else key
         if key in known:
@@ -1365,7 +1394,8 @@ class Engine:
         # notes, and the birthday facts. The birthday is today when the card's date is the user's local date.
         birthday = zodiac.card_birthday(card)
         today = bool(birthday) and len(self.today_local) == 10 and self.today_local[5:] == birthday["text"][-5:]
-        mention = any(re.search(k, _last_user_text(self.full_history), re.I) for k in zodiac.BIRTHDAY_MENTION)
+        last_user = _last_user_text(self.full_history)
+        mention = any(re.search(k, last_user, re.I) for k in zodiac.BIRTHDAY_MENTION)
         return decision.context_block(card, self.palace_text, self._tension_text(), self.attitude_text, self.mood_text,
                                       decision.birthday_text(birthday, today, mention))
 
@@ -1587,10 +1617,14 @@ class Engine:
                         {"recursive": cfg["recursive"], "budget": cfg["budget"], "auto": cfg["auto"],
                          "episodes": cfg["episodes"]})
 
-        live = [ep for ep in self.episodes
-                if not memory_policy.should_forget(self.policy, episodes.key_for(ep))]
-        if len(live) != len(self.episodes):
-            self.policy_forgotten += [str(ep.get("text") or "")[:60] for ep in self.episodes if ep not in live]
+        live, dropped_eps = [], []
+        for ep in self.episodes:
+            if memory_policy.should_forget(self.policy, episodes.key_for(ep)):
+                dropped_eps.append(str(ep.get("text") or "")[:60])
+            else:
+                live.append(ep)
+        if dropped_eps:
+            self.policy_forgotten += dropped_eps
             self.episodes = live
             self._save_episodes()
 
@@ -2372,8 +2406,7 @@ class Engine:
         if last_user is None:
             return False
         del self.full_history[last_user:]
-        with open(self.memory_file, "w", encoding="utf-8") as f:
-            json.dump(self.full_history, f, indent=2, ensure_ascii=False)
+        _write_history(self.memory_file, self.full_history)
         # Episodes that described the removed messages are dropped, so they never describe other ones.
         self.episodes = episodes.prune(self.episodes, len(self.full_history))
         self.episodes_covered = min(self.episodes_covered, len(self.full_history))
@@ -2526,8 +2559,7 @@ class Engine:
         counts = {"added": 0, "updated": 0, "removed": 0}
         if changes or memory.strip():
             merged, counts = memory_bank.apply(memory, changes)
-            with open(self.memory_bank_file, "w", encoding="utf-8") as f:
-                f.write(merged)
+            _write_text_atomic(self.memory_bank_file, merged)
         dropped = 0
         dropped_entries = []
         if drops:
@@ -3255,8 +3287,8 @@ class Engine:
                 text = text.strip()
                 summary_text = None
                 if want_summary and "=== SUMMARY ===" in text:
-                    text, _, tail = text.partition("=== SUMMARY ===")
-                    summary_text = tail.strip()
+                    text, _, summary_part = text.partition("=== SUMMARY ===")
+                    summary_text = summary_part.strip()
                     text = text.strip()
 
                 if not text:
@@ -3265,8 +3297,7 @@ class Engine:
 
                 # The reply is a list of changes, applied to the bank. Facts it does not mention are kept.
                 merged, counts = memory_bank.apply(existing, text)
-                with open(self.memory_bank_file, "w", encoding="utf-8") as f:
-                    f.write(merged)
+                _write_text_atomic(self.memory_bank_file, merged)
                 if summary_text:
                     if idle:
                         self.idle_anchor = cutoff
@@ -3290,6 +3321,5 @@ class Engine:
                 continue
 
         if not os.path.exists(self.memory_bank_file):
-            with open(self.memory_bank_file, "w", encoding="utf-8") as f:
-                f.write("# Memory Bank\n\n## Relationships\nActive roleplay partnership.\n\n## Key Facts\n- Session is active and saved.\n")
+            _write_text_atomic(self.memory_bank_file, "# Memory Bank\n\n## Relationships\nActive roleplay partnership.\n\n## Key Facts\n- Session is active and saved.\n")
             self.log("[yellow]Every model failed the memory save, so a placeholder memory.md was written. Facts from this chat are not in it yet.[/yellow]")

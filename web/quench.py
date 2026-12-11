@@ -17,6 +17,7 @@
 # The floor is lexical. It bounds lost wording, not proven meaning, so the honest claim is near-lossless rather than
 # lossless: the model keeps every fact, figure, name and quoted line, and at least nine words in ten of the rest.
 
+from collections import Counter
 import math
 import re
 
@@ -96,17 +97,21 @@ def _density(sentence, probs, unseen):
 
 # What a removal must never take away: figures, money, percentages, proper nouns, shouted words and quoted speech.
 def _anchors(text):
-    found = set(NUMBER.findall(text or ""))
-    found.update(m.strip() for m in QUOTED.findall(text or ""))
-    for m in WORD.finditer(text or ""):
+    src = text or ""
+    found = set(NUMBER.findall(src))
+    found.update(m.strip() for m in QUOTED.findall(src))
+    for m in WORD.finditer(src):
         word = m.group(0)
         if len(word) >= 3 and word.isupper():
             found.add(word)
             continue
-        if not word[:1].isupper() or m.start() == 0:
+        pos = m.start()
+        if not word[:1].isupper() or pos == 0:
             continue
-        before = (text or "")[:m.start()].rstrip()
-        if before and before[-1] not in ".!?\n\"\u201c\u201d":
+        j = pos - 1
+        while j >= 0 and src[j].isspace():
+            j -= 1
+        if j >= 0 and src[j] not in ".!?\n\"\u201c\u201d":
             found.add(word)
     return found
 
@@ -186,26 +191,74 @@ def gate(texts, protect=None, floor=FLOOR):
 
     queue = sorted(rows, key=lambda r: (r[0], r[1]))
 
-    vocab = set()
-    for t in work:
-        vocab.update(_content(t))
-    anchors = _anchors("\n".join(work))
-    budget = sum(len(t) for t in work) * (1.0 - MAX_DROP)
+    # Track per-message content-word counts and anchors incrementally so each candidate test is O(len(msg))
+    # instead of re-tokenizing and re-scanning the entire window.
+    msg_words = [Counter(_content(t)) for t in work]
+    window_words = Counter()
+    for wc in msg_words:
+        window_words.update(wc)
+    vocab = set(window_words.keys())
+    vocab_size = len(vocab)
+    present_vocab = vocab_size
+
+    msg_anchors = [_anchors(t) for t in work]
+    anchor_counts = Counter()
+    for a_set in msg_anchors:
+        for a in a_set:
+            anchor_counts[a] += 1
+
+    total_chars = sum(len(t) for t in work)
+    budget = total_chars * (1.0 - MAX_DROP)
     removed = blocked = 0
     for _density_value, i, sentence in queue:
         cut = _cut(work[i], sentence)
         if cut is None:
             continue
-        trial = list(work)
-        trial[i] = cut
+        new_total = total_chars - len(work[i]) + len(cut)
         # The budget is checked on the trial, so the last accepted cut never takes the window past MAX_DROP.
-        if sum(len(t) for t in trial) < budget:
+        if new_total < budget:
             blocked += 1
             continue
-        if not _passes(vocab, anchors, trial, floor):
+        new_wc = Counter(_content(cut))
+        old_wc = msg_words[i]
+        lost_vocab = 0
+        for w, old_c in old_wc.items():
+            if w in vocab:
+                diff = old_c - new_wc.get(w, 0)
+                if diff > 0 and window_words[w] - diff <= 0:
+                    lost_vocab += 1
+        if vocab_size and (present_vocab - lost_vocab) / vocab_size < floor:
             blocked += 1
             continue
-        work = trial
+        new_anc = _anchors(cut)
+        old_anc = msg_anchors[i]
+        lost_anchor = False
+        for a in old_anc - new_anc:
+            if anchor_counts[a] <= 1:
+                lost_anchor = True
+                break
+        if lost_anchor:
+            blocked += 1
+            continue
+        # Commit accepted cut incrementally.
+        for w, old_c in old_wc.items():
+            window_words[w] -= old_c
+            if window_words[w] <= 0:
+                del window_words[w]
+        for w, new_c in new_wc.items():
+            window_words[w] += new_c
+        present_vocab -= lost_vocab
+        msg_words[i] = new_wc
+        for a in old_anc:
+            anchor_counts[a] -= 1
+            if anchor_counts[a] <= 0:
+                del anchor_counts[a]
+        for a in new_anc:
+            anchor_counts[a] += 1
+        msg_anchors[i] = new_anc
+        work[i] = cut
+        total_chars = new_total
         removed += 1
 
-    return work, _report(original, work, removed, blocked, _ratio(vocab, work))
+    fidelity = (present_vocab / vocab_size) if vocab_size else 1.0
+    return work, _report(original, work, removed, blocked, fidelity)

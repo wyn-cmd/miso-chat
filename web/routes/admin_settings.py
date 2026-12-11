@@ -17,6 +17,7 @@ from web.app import (
     _chat_settings_payload,
     _csrf,
     _extra_models,
+    _is_safe_webhook_url,
     _pref_int,
     _read_body,
     _reasoning_levels,
@@ -268,9 +269,9 @@ def build(ctx):
     async def admin_opencode_models(request: Request):
         _csrf(request)
         require(request, admin=True)
-        body = _read_body(await request.json())
         cfg = providers.load(data_dir)["opencode"]
-        exe = str(body.get("exe") or "").strip() or str(cfg.get("exe") or "").strip() or "opencode"
+        # Use only the saved executable path; never execute an arbitrary path from the request body.
+        exe = str(cfg.get("exe") or "").strip() or "opencode"
         client = llm_backends.OpencodeClient(exe)
         try:
             result = await run_in_threadpool(client.probe_models)
@@ -302,14 +303,19 @@ def build(ctx):
     def admin_tiers_get(request: Request):
         require(request, admin=True)
         usage = {t: {"users": 0, "tokens_today": 0, "tokens_week": 0, "tokens_month": 0} for t in TIERS}
+        today_map = store.usage_tokens_by_user(budget_days("daily"))
+        week_map = store.usage_tokens_by_user(budget_days("weekly"))
+        month_map = store.usage_tokens_by_user(budget_days("monthly"))
         for u in store.list_users():
-            if _tier_of(u) is None:   # admins with no tier have no cap and are not counted
+            tier = _tier_of(u)
+            if tier is None:   # admins with no tier have no cap and are not counted
                 continue
-            row = usage[_tier_of(u)]
+            row = usage[tier]
+            uid = u["id"]
             row["users"] += 1
-            row["tokens_today"] += store.usage_tokens(u["id"], budget_days("daily"))
-            row["tokens_week"] += store.usage_tokens(u["id"], budget_days("weekly"))
-            row["tokens_month"] += store.usage_tokens(u["id"], budget_days("monthly"))
+            row["tokens_today"] += today_map.get(uid, 0)
+            row["tokens_week"] += week_map.get(uid, 0)
+            row["tokens_month"] += month_map.get(uid, 0)
         return {"tiers": _tier_config(st), "providers": PROVIDER_ALL, "models": _extra_models(st), "usage": usage}
 
     @router.post("/api/admin/tiers")
@@ -381,9 +387,9 @@ def build(ctx):
                     raise HTTPException(400, "The writer model must be a model name with no spaces, or empty.")
                 continue
             if key == "budget_webhook_url":
-                # Empty turns the webhook off; anything else must be a web address.
-                if not isinstance(val, str) or len(val) > 500 or (val and not val.startswith(("http://", "https://"))):
-                    raise HTTPException(400, "The budget webhook must be an http or https address, or empty.")
+                # Empty turns the webhook off; anything else must be a public http/https address.
+                if not isinstance(val, str) or len(val) > 500 or (val and not _is_safe_webhook_url(val)):
+                    raise HTTPException(400, "The budget webhook must be a public http or https address, or empty.")
                 continue
             if key in SWITCHES:
                 if not isinstance(val, bool):
