@@ -4,6 +4,8 @@
 
 Miso Chat is a roleplay chat app that talks to Gemini, with optional DeepSeek, local OpenAI-style server and Claude Code backends. It is a FastAPI web app for several accounts: each account has its own chat history, memory and persona choice, and the admin manages accounts, usage caps, token budgets, providers, character cards and icons, and a stats page.
 
+Product page and live theme preview: https://wyn-cmd.github.io/miso-chat/
+
 This is a personal project. It is built for use on one machine or a private network. It is not hardened for the open internet. See Security below.
 
 ## Screenshots
