@@ -171,6 +171,8 @@
 
   function apply(root) {
     ensure();
+    // English is the source language: skip walking the whole DOM when no translation is needed.
+    if ((current || code) === "en") return;
     const start = root || document.documentElement;
     if (!start) return;
     if (start.nodeType === 3) { translateText(start); return; }

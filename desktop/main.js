@@ -66,11 +66,17 @@ function startBackend() {
       }
     });
 
+    let stderrBuffered = "";
     backend.stderr.setEncoding("utf8");
     backend.stderr.on("data", (chunk) => {
       backendLog = (backendLog + chunk).slice(-4000);
-      const line = chunk.split("\n").find((part) => part.indexOf("MISO_ERROR=") === 0);
-      if (line) finish(new Error(line.slice("MISO_ERROR=".length).trim()));
+      stderrBuffered += chunk;
+      let cut;
+      while ((cut = stderrBuffered.indexOf("\n")) >= 0) {
+        const line = stderrBuffered.slice(0, cut).trim();
+        stderrBuffered = stderrBuffered.slice(cut + 1);
+        if (line.indexOf("MISO_ERROR=") === 0) finish(new Error(line.slice("MISO_ERROR=".length).trim()));
+      }
     });
 
     backend.on("error", (err) => {
@@ -85,24 +91,51 @@ function startBackend() {
   });
 }
 
+function isSameOrigin(target) {
+  if (!serverOrigin || !target) return false;
+  try {
+    return new URL(target).origin === serverOrigin;
+  } catch (err) {
+    return false;
+  }
+}
+
+function isHttpUrl(target) {
+  try {
+    const p = new URL(target).protocol;
+    return p === "http:" || p === "https:";
+  } catch (err) {
+    return false;
+  }
+}
+
 function stopBackend() {
   const child = backend;
   backend = null;
-  if (!child) return;
-  try {
-    child.stdin.end();
-  } catch (err) {
-    // already gone
-  }
-  // Giving the server a moment to shut down on its own keeps the database clean; a stuck one is
-  // ended outright rather than left running without a window.
-  setTimeout(() => {
+  if (!child) return Promise.resolve();
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    child.once("exit", finish);
     try {
-      child.kill();
+      child.stdin.end();
     } catch (err) {
       // already gone
     }
-  }, 4000).unref();
+    const timer = setTimeout(() => {
+      try {
+        child.kill();
+      } catch (err) {
+        // already gone
+      }
+      finish();
+    }, 4000);
+  });
 }
 
 function allowMediaOnly() {
@@ -110,12 +143,10 @@ function allowMediaOnly() {
   // this window only ever shows the local server.
   const allowed = (permission) => permission === "media" || permission === "fullscreen";
   session.defaultSession.setPermissionRequestHandler((contents, permission, callback) => {
-    const from = contents.getURL() || "";
-    callback(Boolean(serverOrigin) && from.indexOf(serverOrigin) === 0 && allowed(permission));
+    callback(isSameOrigin(contents.getURL() || "") && allowed(permission));
   });
   session.defaultSession.setPermissionCheckHandler((contents, permission) => {
-    const from = (contents && contents.getURL()) || "";
-    return Boolean(serverOrigin) && from.indexOf(serverOrigin) === 0 && allowed(permission);
+    return isSameOrigin((contents && contents.getURL()) || "") && allowed(permission);
   });
 }
 
@@ -156,13 +187,13 @@ function createWindow(url) {
   win.on("closed", () => { win = null; });
   // A link to somewhere else belongs in the real browser, never in this window.
   win.webContents.setWindowOpenHandler(({ url: target }) => {
-    if (target.indexOf("http://") === 0 || target.indexOf("https://") === 0) shell.openExternal(target);
+    if (isHttpUrl(target)) shell.openExternal(target);
     return { action: "deny" };
   });
   win.webContents.on("will-navigate", (event, target) => {
-    if (target.indexOf(serverOrigin) !== 0) {
+    if (!isSameOrigin(target)) {
       event.preventDefault();
-      if (target.indexOf("http") === 0) shell.openExternal(target);
+      if (isHttpUrl(target)) shell.openExternal(target);
     }
   });
   win.loadURL(url);
@@ -233,7 +264,13 @@ if (!app.requestSingleInstanceLock()) {
       win.focus();
     }
   });
-  app.on("before-quit", stopBackend);
+  let quitting = false;
+  app.on("before-quit", (event) => {
+    if (quitting || !backend) return;
+    quitting = true;
+    event.preventDefault();
+    stopBackend().finally(() => app.exit(0));
+  });
   app.on("window-all-closed", () => app.quit());
   app.whenReady().then(boot).catch(report);
 }

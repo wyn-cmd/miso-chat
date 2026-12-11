@@ -1,3 +1,18 @@
+Miso Chat 1.8.2 update (from 1.8.1)
+
+This release hardens uploads, backups and admin routes while making SQLite, chat streaming, quenching and the browser pages faster. Existing installs keep their data and settings.
+
+New in 1.8.2
+- Streaming chunked backups on disk so large archives do not spike server memory, with stricter path checks on restore.
+- SQLite defaults to WAL mode with per-thread connection reuse, secondary indexes and batched admin queries.
+- Async SSE streaming, HTTP connection pooling for OpenAI-compatible providers, faster incremental quenching and in-place turn updates in the chat page.
+- Security and reliability fixes across gallery endpoints, upload limits, atomic file writes, Claude Code subprocess handling, memory bank saves and the desktop shell.
+- Lightweight /healthz endpoint and cleaner Docker build context and shutdown handling.
+
+Back up first. Copy the install folder, including .env and data/, before you extract this zip over it. The zip leaves .env, data/ and the character folders alone.
+
+The terminal client is 1.8.2. Run client/miso_remote.py from this zip.
+
 Miso Chat 1.8.1 update (from 1.8.0)
 
 The API is split into one module per area, and the server has a deb and an rpm package. Existing installs keep their data and settings.

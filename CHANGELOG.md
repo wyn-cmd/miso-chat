@@ -2,6 +2,41 @@
 
 Notable changes to Miso Chat, newest first. Version numbers follow MAJOR.MINOR.PATCH. The current version is in `VERSION`.
 
+## 1.8.2 - 2026-12-11
+
+This release hardens uploads, backups and admin routes while making SQLite, streaming chat, quenching and the browser pages faster.
+
+### Added
+- Streaming chunked AES-GCM backup format (MISOBK2) that writes and reads backups on disk instead of holding multi-gigabyte copies in memory.
+- Lightweight /healthz endpoint for container and proxy health checks.
+- Secondary and partial indexes across the SQLite tables plus periodic cleanup of expired sessions.
+- AbortController support in browser fetch and SSE helpers so voice hang-ups and fast chat switches cancel in-flight streams.
+
+### Changed
+- SQLite now defaults to WAL mode with per-thread connection reuse and foreign keys enabled, and batched queries replace per-user loops in admin tier and settings reads.
+- Chat turn streaming now uses an async queue generator instead of blocking a worker thread per open stream, and GZip middleware skips SSE and binary media routes.
+- OpenAI-compatible and OpenRouter clients now reuse pooled HTTP connections, and quench word and anchor checks update incrementally per message.
+- Completed chat turns update message indices, turn tools and the context marker in place instead of wiping and re-fetching the whole log.
+- Startup page fetches, history and branch reads, and mood and attitude reads run in parallel, home search is debounced and pre-indexed, hidden tabs pause unread polling, and English skips the DOM translation walk.
+- Dockerfile now creates the miso user before copying code, checks /healthz and sets a 15-second graceful shutdown timeout, .dockerignore uses an allowlist, and web/requirements.txt references ../requirements.txt.
+
+### Removed
+- None.
+
+### Fixed
+- Scene image generation now validates the character name with _resolve_profile and enforces user caps on vision and scene endpoints.
+- Backup restore now blocks Windows backslash paths, drive prefixes and traversal outside the target folder.
+- Raw upload endpoints now stream with strict byte ceilings instead of buffering unbounded request bodies, and character renames evict the old cached slot.
+- Admin webhook validation now rejects private, loopback and link-local hosts and disables redirects, and opencode model probing uses only the saved executable path.
+- Non-atomic JSON, history, provider and memory writes now use unique temporary files so concurrent writes cannot collide or truncate files.
+- Claude Code backend no longer sends the system prompt twice, drains stderr on a thread to avoid pipe deadlocks and terminates subprocesses on early stream close.
+- Memory bank fallback saves no longer abort from a shadowed tail variable, OpenRouter and opencode provider prefixes are recognized consistently, chat search sorts by time before slicing, and local model listing uses a 10-second timeout.
+- Desktop shell now waits for the backend process to exit on quit, validates exact URL origins and http or https schemes, line-buffers stderr errors and binds its loopback socket directly before handing it to uvicorn.
+- Fixed timer, audio context, object URL and blocked-video gesture listener leaks in the browser scripts and capped inline markdown recursion depth.
+
+### Known issues
+- The 1.8.1 known issues still apply.
+
 ## 1.8.1 - 2026-12-10
 
 The web routes are split into one module each, and the server can be installed from a deb or an rpm package.

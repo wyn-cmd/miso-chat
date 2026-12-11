@@ -3,6 +3,7 @@
 import json
 import os
 import secrets
+import tempfile
 
 
 # The raw items of an index. A missing or damaged file means no items, not a broken page.
@@ -16,13 +17,21 @@ def read_items(path):
     return items if isinstance(items, list) else []
 
 
-# Writes the index through a temporary file, so a crash never leaves half of it.
+# Writes the index through a unique temporary file, so concurrent writers never collide on .tmp.
 def write_items(path, items):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"items": items}, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, path)
+    parent = os.path.dirname(os.path.abspath(path))
+    os.makedirs(parent, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".idx-", suffix=".tmp", dir=parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"items": items}, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 # A name on one line, with its spaces collapsed, cut to limit characters.

@@ -264,8 +264,11 @@
   }
 
   function resume(delay) {
-    setTimeout(() => {
-      if (!S.active || S.busy) return;
+    if (S.resumeTimer) clearTimeout(S.resumeTimer);
+    const tok = S.token;
+    S.resumeTimer = setTimeout(() => {
+      S.resumeTimer = null;
+      if (!S.active || S.busy || tok !== S.token) return;
       if (S.muted) { setPhase("idle"); setStatus(label("Microphone muted")); return; }
       setPhase("listening");
       setStatus(label("Listening…"));
@@ -413,14 +416,17 @@
       }
     }
 
+    S.abort = new AbortController();
     try {
       await streamChat({ character: S.char, message: text, call: true }, {
         delta(data) { feed(String((data && data.text) || "")); },
         done(data) { replies = data.replies || []; },
         error(err) { streamError = err; },
-      }, "/api/chat");
+      }, "/api/chat", S.abort.signal);
     } catch (err) {
-      streamError = err;
+      if (err.name !== "AbortError") streamError = err;
+    } finally {
+      S.abort = null;
     }
     if (token !== S.token) return;
 
@@ -453,6 +459,8 @@
   }
 
   function stopEverything() {
+    if (S.resumeTimer) { clearTimeout(S.resumeTimer); S.resumeTimer = null; }
+    if (S.abort) { try { S.abort.abort(); } catch (e) {} S.abort = null; }
     clearMonitor();
     if (S.recorder && S.recording) {
       S.discard = true;
@@ -516,7 +524,8 @@
     const dst = el("callAvatar");
     if (!dst) return;
     dst.className = "char-icon call-avatar" + (src && src.classList.contains("placeholder") ? " placeholder" : "");
-    dst.innerHTML = src ? src.innerHTML : "";
+    if (src) dst.replaceChildren(...[...src.childNodes].map((n) => n.cloneNode(true)));
+    else dst.textContent = "";
     if (src) dst.style.background = src.style.background || "";
   }
 

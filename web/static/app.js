@@ -520,11 +520,23 @@ function thinkingPanel(box) {
   return panel;
 }
 
+function lastNonEmptyLine(text) {
+  let end = text.length;
+  while (end > 0) {
+    const nl = text.lastIndexOf("\n", end - 1);
+    const line = text.slice(nl + 1, end).trim();
+    if (line) return line;
+    if (nl < 0) break;
+    end = nl;
+  }
+  return "";
+}
+
 function setThinking(box, text) {
   const panel = thinkingPanel(box);
   const body = panel.querySelector(".think-body");
   body.textContent = text;
-  const lastLine = text.split("\n").map((l) => l.trim()).filter(Boolean).pop() || "";
+  const lastLine = lastNonEmptyLine(text);
   panel.querySelector(".think-preview").textContent = lastLine.length > 90 ? "… " + lastLine.slice(-88) : lastLine;
 }
 
@@ -1708,7 +1720,11 @@ async function loadHistory(options) {
   if (!name) return;
   applyMediaFeatures();
   const limit = Math.min(HISTORY_MAX, options.limit || historyLimit || HISTORY_PAGE);
-  const data = await api("GET", "/api/history?character=" + encodeURIComponent(name) + "&limit=" + limit);
+  const enc = encodeURIComponent(name);
+  const branchesPromise = options.keepScroll
+    ? null
+    : api("GET", "/api/branches?character=" + enc).catch(() => null);
+  const data = await api("GET", "/api/history?character=" + enc + "&limit=" + limit);
   if (name !== current) return;   // the user switched characters while this was loading
   historyLimit = limit;
   const log = $("log");
@@ -1717,12 +1733,10 @@ async function loadHistory(options) {
   renderHistory(data.messages, data.start || 0, !!data.has_more, !options.keepScroll);
   if (options.keepScroll) log.scrollTop = log.scrollHeight - oldHeight + oldTop;
   if (options.keepScroll) return;   // paging does not change the branch list
-  try {
-    const list = await api("GET", "/api/branches?character=" + encodeURIComponent(name));
-    if (name === current) renderBranches(list);
-  } catch (err) {
-    $("branchPick").hidden = true;
-  }
+  const list = await branchesPromise;
+  if (name !== current) return;
+  if (list) renderBranches(list);
+  else $("branchPick").hidden = true;
 }
 
 // Load one more page above the current one. Re-rendering the loaded range keeps the saved indexes
@@ -1747,10 +1761,10 @@ async function loadEarlier(btn) {
 // behind, and it catches up quickly once the reply is complete. Thinking panels and saved history are not affected.
 function makeReveal(render) {
   const clock = () => performance.now();
-  // The reveal advances on every frame, but the markdown rebuild is heavy, so it runs a few times a second.
-  const PAINT_MS = 33;
-  const st = { target: "", shown: 0, last: null, arrivals: [], rate: 120, raf: null, lastFrame: 0,
-               lastPaint: 0, finishing: false, resolveDone: null, cancelled: false };
+  // The reveal advances on every frame, but the markdown rebuild is throttled to avoid excess DOM churn.
+  const PAINT_MS = 60;
+  const st = { target: "", shown: 0, last: null, arrivals: [], rate: 120, raf: null, rafIsTimer: false,
+               safetyTimer: null, lastFrame: 0, lastPaint: 0, finishing: false, resolveDone: null, cancelled: false };
   const paint = () => {
     if (st.cancelled) return;
     const text = st.target.slice(0, st.shown);
@@ -1760,10 +1774,12 @@ function makeReveal(render) {
     if (st.raf || st.cancelled) return;
     // animation frames pause in hidden tabs, so a hidden page keeps going on a timer
     const visible = typeof requestAnimationFrame === "function" && document.visibilityState === "visible";
+    st.rafIsTimer = !visible;
     st.raf = visible ? requestAnimationFrame(step) : setTimeout(() => step(clock()), 16);
   };
   function step(now) {
     st.raf = null;
+    st.rafIsTimer = false;
     if (st.cancelled) return;
     const dt = st.lastFrame ? Math.min(0.1, (now - st.lastFrame) / 1000) : 0.016;
     st.lastFrame = now;
@@ -1779,7 +1795,10 @@ function makeReveal(render) {
       }
     }
     if (st.shown < st.target.length) schedule();
-    else if (st.resolveDone) { const done = st.resolveDone; st.resolveDone = null; done(); }
+    else if (st.resolveDone) {
+      if (st.safetyTimer) { clearTimeout(st.safetyTimer); st.safetyTimer = null; }
+      const done = st.resolveDone; st.resolveDone = null; done();
+    }
   }
   return {
     set(text) {
@@ -1800,7 +1819,8 @@ function makeReveal(render) {
         if (st.shown >= st.target.length) { paint(); resolve(); return; }
         st.finishing = true;
         st.resolveDone = resolve;
-        setTimeout(() => {   // safety: never hold the page for more than 1.5 seconds
+        st.safetyTimer = setTimeout(() => {   // safety: never hold the page for more than 1.5 seconds
+          st.safetyTimer = null;
           if (st.resolveDone === resolve) { st.resolveDone = null; st.shown = st.target.length; paint(); resolve(); }
         }, 1500);
         schedule();
@@ -1808,6 +1828,12 @@ function makeReveal(render) {
     },
     cancel() {
       st.cancelled = true;
+      if (st.raf) {
+        if (st.rafIsTimer) clearTimeout(st.raf);
+        else cancelAnimationFrame(st.raf);
+        st.raf = null;
+      }
+      if (st.safetyTimer) { clearTimeout(st.safetyTimer); st.safetyTimer = null; }
       if (st.resolveDone) { const done = st.resolveDone; st.resolveDone = null; done(); }
     },
   };
@@ -1887,13 +1913,14 @@ async function describeImage(file) {
 }
 
 function addSceneLine(url, description, context) {
+  const safeUrl = /^(?:\/|https?:\/\/)/i.test(String(url || "")) ? String(url) : "#";
   const box = el("div", null, "line image-line");
   const link = el("a", null, "scene-card");
-  link.href = url;
+  link.href = safeUrl;
   link.target = "_blank";
-  link.rel = "noopener";
+  link.rel = "noopener noreferrer";
   const img = el("img", null, "scene-img");
-  img.src = url;
+  img.src = safeUrl;
   img.alt = description || tr("Generated scene");
   img.loading = "lazy";
   link.appendChild(img);
@@ -2032,6 +2059,20 @@ async function streamTurn(path, body, who) {  setBusy(true);
   let flushing = Promise.resolve();
   let commandNotice = null;
   let commandReload = null;
+  let updatedInPlace = false;
+  let thinkRaf = null;
+  const thinkPending = new Map();
+  const flushThinking = () => {
+    thinkRaf = null;
+    if (who !== current || !thinkPending.size) { thinkPending.clear(); return; }
+    const log = $("log");
+    const follow = nearBottom(log);
+    for (const [speaker, text] of thinkPending) {
+      if (bubbles[speaker]) setThinking(bubbles[speaker], text);
+    }
+    thinkPending.clear();
+    if (follow) log.scrollTop = log.scrollHeight;
+  };
   try {
     await streamChat(body, {
       emotion(p) {
@@ -2045,18 +2086,35 @@ async function streamTurn(path, body, who) {  setBusy(true);
         if (who !== current) return;
         dropThinking();
         ensureBubble(p.speaker);
-        const log = $("log");
-        const follow = nearBottom(log);
-        setThinking(bubbles[p.speaker], p.text);
-        if (follow) log.scrollTop = log.scrollHeight;
+        thinkPending.set(p.speaker, p.text);
+        if (!thinkRaf) thinkRaf = requestAnimationFrame(flushThinking);
       },
       done(data) {
         flushing = Promise.all(Object.keys(reveals).map((k) => reveals[k].finish())).then(() => {
+          if (thinkRaf) { cancelAnimationFrame(thinkRaf); thinkRaf = null; }
+          thinkPending.clear();
           clearBubbles();
           if (who !== current) return;
+          const nowIso = new Date().toISOString();
+          const hasIndices = typeof data.history_len === "number" && data.replies.every((r) => typeof r.idx === "number");
+          if (hasIndices && typeof data.user_idx === "number") {
+            const mine = [...$("log").querySelectorAll(".line.mine")].pop();
+            if (mine && !mine.dataset.idx) {
+              mine.dataset.idx = String(data.user_idx);
+              const uMsg = { role: "user", speaker: (me && me.persona && me.persona.name) || "You", text: body.message || "" };
+              addEditButton(mine, data.user_idx, uMsg);
+              addBranchButton(mine, data.user_idx, uMsg);
+            }
+          }
           for (const r of data.replies) {
-            const box = addLine(r.speaker, r.text, "theirs", new Date().toISOString(), r.emotion);
+            const box = addLine(r.speaker, r.text, "theirs", nowIso, r.emotion);
             lastLineBySpeaker.set(r.speaker, box);
+            if (typeof r.idx === "number") {
+              box.dataset.idx = String(r.idx);
+              const mObj = { role: "model", speaker: r.speaker, text: r.text, time: nowIso, emotion: r.emotion };
+              addEditButton(box, r.idx, mObj);
+              addBranchButton(box, r.idx, mObj);
+            }
             if (pendingFace.has(r.speaker)) {
               setLineFace(box, r.speaker, pendingFace.get(r.speaker));
               pendingFace.delete(r.speaker);
@@ -2065,6 +2123,23 @@ async function streamTurn(path, body, who) {  setBusy(true);
             if (window.ttsAutoSpeak) window.ttsAutoSpeak(box, r.speaker);
           }
           if (data.selector_note) addLine("", data.selector_note, "note");
+          if (hasIndices) {
+            const variantCount = Math.max(1, data.variants || 1);
+            const variantIndex = Math.min(variantCount, (data.variant || 0) + 1);
+            const synthetic = [
+              { role: "user", speaker: "You", variant: { index: variantIndex, count: variantCount, limit: 30 } },
+              ...data.replies.map((r) => ({ role: "model", speaker: r.speaker })),
+            ];
+            placeTurnTools(synthetic, data.history_len - synthetic.length);
+            applyPickBoxes();
+            if (data.context) {
+              ctxInfo = data.context;
+              placeMarker();
+            } else {
+              refreshContext();
+            }
+            updatedInPlace = true;
+          }
           refreshStateCards();   // energy and the relationship change with each reply
         });
       },
@@ -2087,13 +2162,15 @@ async function streamTurn(path, body, who) {  setBusy(true);
     $("chatErr").textContent = err.message;
     if (err.code === "password_change_required") showPassword(err.message);
   } finally {
+    if (thinkRaf) { cancelAnimationFrame(thinkRaf); thinkRaf = null; }
+    thinkPending.clear();
     await flushing.catch(() => {});
     if (who === current) {
       if (commandReload) {
         await commandReload.catch(() => {});
         if (commandNotice) addLine("", commandNotice, "note");
-      } else if (commandNotice === null) {
-        await loadHistory().catch(() => {});   // reload so positions and the marker match the saved chat
+      } else if (commandNotice === null && !updatedInPlace) {
+        await loadHistory().catch(() => {});   // fallback reload if in-place metadata was unavailable
       }
     }
     setBusy(false);
@@ -2847,7 +2924,9 @@ async function openCheckin() {
     ciFor = who;
     $("ciEnabled").checked = data.enabled;
     $("ciEvery").value = String(data.every_days || 1);
-    document.querySelector('input[name="ciMode"][value="' + data.mode + '"]').checked = true;
+    const modeVal = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(String(data.mode || "")) : String(data.mode || "").replace(/"/g, "");
+    const modeRadio = document.querySelector('input[name="ciMode"][value="' + modeVal + '"]');
+    if (modeRadio) modeRadio.checked = true;
     $("ciAt").value = data.at;
     $("ciStart").value = data.start;
     $("ciEnd").value = data.end;
@@ -2937,12 +3016,12 @@ function scatterDreamBubbles() {
   const bubbles = Array.from(field.querySelectorAll(".dream-bubble"));
   if (!bubbles.length) return;
   const fw = field.clientWidth, fh = field.clientHeight;
-  const maxW = Math.max(...bubbles.map((b) => b.offsetWidth), 1);
+  const sizes = bubbles.map((b) => ({ b, bw: b.offsetWidth, bh: b.offsetHeight }));
+  const maxW = Math.max(...sizes.map((s) => s.bw), 1);
   const cols = Math.max(1, Math.floor(fw / (maxW + 8)));
   const rows = Math.max(1, Math.ceil(bubbles.length / cols));
   const cw = fw / cols, ch = fh / rows;
-  bubbles.forEach((b, i) => {
-    const bw = b.offsetWidth, bh = b.offsetHeight;
+  sizes.forEach(({ b, bw, bh }, i) => {
     const x = (i % cols) * cw + Math.max(0, cw - bw - 4) * Math.random();
     const y = Math.floor(i / cols) * ch + Math.max(0, ch - bh - 4) * Math.random();
     b.style.left = Math.max(3, Math.min(fw - bw - 3, x)) + "px";
@@ -3148,23 +3227,21 @@ async function refreshStateCards() {
   }
   const who = current;
   let moodOn = false, attOn = false;
-  try {
-    const m = await api("GET", "/api/character-state?character=" + encodeURIComponent(who));
-    if (current !== who) return;
-    showMood(m);
-    moodOn = !!m.enabled;
-  } catch (err) {
-    // On a failed load the block stays hidden.
+  const enc = encodeURIComponent(who);
+  const [moodRes, attRes] = await Promise.allSettled([
+    api("GET", "/api/character-state?character=" + enc),
+    api("GET", "/api/character-attitude?character=" + enc),
+  ]);
+  if (current !== who) return;
+  if (moodRes.status === "fulfilled") {
+    showMood(moodRes.value);
+    moodOn = !!moodRes.value.enabled;
   }
   $("moodBox").hidden = !moodOn;
-  try {
-    const a = await api("GET", "/api/character-attitude?character=" + encodeURIComponent(who));
-    if (current !== who) return;
-    showAttitude(a);
-    attOn = !!a.enabled;
-    setMarried(who, !!(a.enabled && a.level === "married"));
-  } catch (err) {
-    // On a failed load the block stays hidden.
+  if (attRes.status === "fulfilled") {
+    showAttitude(attRes.value);
+    attOn = !!attRes.value.enabled;
+    setMarried(who, !!(attRes.value.enabled && attRes.value.level === "married"));
   }
   $("attBox").hidden = !attOn;
   $("attitudeCard").hidden = !(moodOn || attOn);
@@ -3269,9 +3346,20 @@ $("ciSave").addEventListener("click", async () => {
   }
 });
 
+let lastUnreadPoll = Date.now();
 init();
 refreshUnread();
-setInterval(refreshUnread, 60000);
+setInterval(() => {
+  if (document.hidden) return;
+  lastUnreadPoll = Date.now();
+  refreshUnread();
+}, 60000);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && Date.now() - lastUnreadPoll >= 60000) {
+    lastUnreadPoll = Date.now();
+    refreshUnread();
+  }
+});
 
 // Highlight colour picker in the Settings sheet. Saved in this browser only.
 (function accentPicker() {
@@ -3364,8 +3452,6 @@ setInterval(refreshUnread, 60000);
     loadCharSettings();
     renderProfileSettings();
     renderAccountPrefs();
-    if (window.ttsInitPanel) window.ttsInitPanel();
-    if (window.themeMusicInitPanel) window.themeMusicInitPanel();
     closeBtn.focus();
   }
   function close(refocus) {
@@ -3977,7 +4063,7 @@ async function refreshStory() {
   $("offQuickRow").hidden = isOther;
   $("offStoryLink").hidden = isOther;
   if (!name) return;
-  await refreshWorldCache();
+  if (!worldCache || !worldCache.length) await refreshWorldCache();
   const data = await api("GET", "/api/tensions?character=" + encodeURIComponent(name));
   if (name !== current) return;   // the user switched chats while this was loading
   fillWorldSelect($("storyWorld"), data.world || "");

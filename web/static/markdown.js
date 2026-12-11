@@ -8,7 +8,12 @@
 // One compiled pattern for every call. Nested calls share it, so each call restores the read position it found.
 const MD_INLINE = /`(?<code>[^`\n]+)`|\[(?<linkText>[^\]\n]+)\]\((?<linkUrl>https?:\/\/[^\s)]+)\)|\*\*\*(?=\S)(?<boldItalic>[\s\S]*?\S)\*\*\*|\*\*(?=\S)(?<bold>[\s\S]*?\S)\*\*|__(?=\S)(?<bold2>[\s\S]*?\S)__|\*(?=[^\s*])(?<italic>[^*\n]*?[^\s*])\*|(?<![A-Za-z0-9])_(?=[^\s_])(?<italic2>[^_\n]*?[^\s_])_(?![A-Za-z0-9])|["“](?<quote>[^"“”\n]+)["”]/g;
 
-function mdInline(text, parent) {
+function mdInline(text, parent, depth) {
+  const level = depth || 0;
+  if (level >= 8) {
+    parent.appendChild(document.createTextNode(text));
+    return;
+  }
   const resume = MD_INLINE.lastIndex;
   MD_INLINE.lastIndex = 0;
   let last = 0;
@@ -25,29 +30,29 @@ function mdInline(text, parent) {
       a.href = g.linkUrl;
       a.target = "_blank";
       a.rel = "noopener noreferrer";
-      mdInline(g.linkText, a);
+      mdInline(g.linkText, a, level + 1);
       parent.appendChild(a);
     } else if (g.boldItalic !== undefined) {
       const strong = document.createElement("strong");
       const em = document.createElement("em");
-      mdInline(g.boldItalic, em);
+      mdInline(g.boldItalic, em, level + 1);
       strong.appendChild(em);
       parent.appendChild(strong);
     } else if (g.bold !== undefined || g.bold2 !== undefined) {
       const strong = document.createElement("strong");
-      mdInline(g.bold !== undefined ? g.bold : g.bold2, strong);
+      mdInline(g.bold !== undefined ? g.bold : g.bold2, strong, level + 1);
       parent.appendChild(strong);
     } else if (g.quote !== undefined) {
       // "dialogue": quoted speech gets a little extra weight; the quote marks stay visible
       const q = document.createElement("span");
       q.className = "dialogue";
       q.appendChild(document.createTextNode(m[0].charAt(0)));
-      mdInline(g.quote, q);
+      mdInline(g.quote, q, level + 1);
       q.appendChild(document.createTextNode(m[0].charAt(m[0].length - 1)));
       parent.appendChild(q);
     } else {
       const em = document.createElement("em");
-      mdInline(g.italic !== undefined ? g.italic : g.italic2, em);
+      mdInline(g.italic !== undefined ? g.italic : g.italic2, em, level + 1);
       parent.appendChild(em);
     }
     last = MD_INLINE.lastIndex;

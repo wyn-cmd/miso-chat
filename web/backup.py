@@ -8,7 +8,8 @@ import tempfile
 
 KINDS = ("data", "full")
 CODE_DIRS = ("web", "client")          # server code: full backups only
-SKIP_DIRS = (".venv", "dist", ".git")  # build output and tooling, never backed up
+SKIP_DIRS = (".venv", "dist", ".git", "desktop", "docs", "packaging")  # build output and tooling, never backed up
+SKIP_PREFIXES = ("redesign-",)
 STATE_FILES = (".env", "personas.json", "substitutions.json", "config.json", "device_id.json",
                "peers.json", "request_tracker.json", "token_tracker.json", "user_id.json")
 SKIP_SUFFIXES = (".tmp", "-journal", "-wal", "-shm", ".pyc")
@@ -59,7 +60,8 @@ def plan(char_root, data_dir, kind, db_snapshot):
     for name in sorted(os.listdir(char_root)):
         path = os.path.join(char_root, name)
         # .env is a dotfile, but a backup has to carry it: it holds MISO_SECRET_KEY.
-        if (_skip_name(name) and name != ".env") or name in SKIP_DIRS or os.path.abspath(path) == data_abs:
+        if ((_skip_name(name) and name != ".env") or name in SKIP_DIRS
+                or name.startswith(SKIP_PREFIXES) or os.path.abspath(path) == data_abs):
             continue
         if os.path.isdir(path):
             if kind == "data" and name in CODE_DIRS:

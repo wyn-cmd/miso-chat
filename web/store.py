@@ -309,10 +309,15 @@ class Store:
         self.path = path
         self._throttle_lock = threading.Lock()
         self._credit_lock = threading.Lock()
+        self._audit_lock = threading.Lock()
+        self._local = threading.local()
+        self._conns = []
+        self._conns_lock = threading.Lock()
         self._pruned_at = 0.0
+        self._sessions_pruned_at = 0.0
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
         self._wal = self._choose_journal()
-        with closing(self._conn()) as c, c:
+        with closing(self._new_conn()) as c, c:
             c.executescript(SCHEMA)
             for table in ("login_throttle", "login_ip_throttle"):
                 # databases made before the idle timestamp existed: old rows read as idle since the epoch
@@ -367,14 +372,30 @@ class Store:
             dreamcols = {r["name"] for r in c.execute("PRAGMA table_info(dreams)")}
             if "every_days" not in dreamcols:
                 c.execute("ALTER TABLE dreams ADD COLUMN every_days INTEGER NOT NULL DEFAULT 1")
+            # Secondary indexes for hot lookups and background scheduler polls.
+            for idx_sql in (
+                "CREATE INDEX IF NOT EXISTS idx_usage_day ON usage(day)",
+                "CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)",
+                "CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at)",
+                "CREATE INDEX IF NOT EXISTS idx_favourites_name ON favourites(name)",
+                "CREATE INDEX IF NOT EXISTS idx_credit_req_user ON credit_requests(user_id, created_at DESC)",
+                "CREATE INDEX IF NOT EXISTS idx_credit_req_status ON credit_requests(status, created_at DESC)",
+                "CREATE INDEX IF NOT EXISTS idx_ip_throttle_fail ON login_ip_throttle(last_fail)",
+                "CREATE INDEX IF NOT EXISTS idx_usage_daily_user ON usage_daily(user_id)",
+                "CREATE INDEX IF NOT EXISTS idx_usage_models_user ON usage_models(user_id)",
+                "CREATE INDEX IF NOT EXISTS idx_checkins_enabled ON checkins(enabled) WHERE enabled = 1",
+                "CREATE INDEX IF NOT EXISTS idx_dreams_enabled ON dreams(enabled) WHERE enabled = 1",
+                "CREATE INDEX IF NOT EXISTS idx_directors_enabled ON directors(enabled) WHERE enabled = 1",
+            ):
+                c.execute(idx_sql)
 
     # ---- low-level
 
     def _choose_journal(self):
-        # MISO_SQLITE_WAL=1 turns on write-ahead logging: a commit no longer waits for the disk, so writes are much
-        # faster, but the database is then three files (app.db, app.db-wal, app.db-shm) and a plain copy of app.db
-        # alone can miss recent changes. The in-app backup is not affected. Unset, the database stays in the default mode.
-        want = os.environ.get("MISO_SQLITE_WAL", "").strip().lower() in ("1", "true", "yes", "on")
+        # WAL mode is on by default so readers and writers do not block each other.
+        # Set MISO_SQLITE_WAL=0 to force rollback-journal mode on filesystems where WAL is unsupported.
+        raw = os.environ.get("MISO_SQLITE_WAL", "1").strip().lower()
+        want = raw not in ("0", "false", "no", "off")
         c = sqlite3.connect(self.path, timeout=10)
         try:
             mode = str(c.execute("PRAGMA journal_mode").fetchone()[0]).lower()
@@ -388,36 +409,62 @@ class Store:
         finally:
             c.close()
 
-    def _conn(self):
+    def _new_conn(self):
         c = sqlite3.connect(self.path, timeout=10)
         c.row_factory = sqlite3.Row
+        c.execute("PRAGMA busy_timeout=10000")
+        c.execute("PRAGMA foreign_keys=ON")
+        c.execute("PRAGMA temp_store=MEMORY")
         if self._wal:
             c.execute("PRAGMA synchronous=NORMAL")
         return c
 
+    def _conn(self):
+        # Reuse one SQLite connection per thread to avoid per-query connect/close overhead.
+        c = getattr(self._local, "conn", None)
+        if c is not None:
+            return c
+        c = self._new_conn()
+        self._local.conn = c
+        with self._conns_lock:
+            self._conns.append(c)
+        return c
+
+    def close(self):
+        with self._conns_lock:
+            conns = list(self._conns)
+            self._conns.clear()
+        for c in conns:
+            try:
+                c.close()
+            except Exception:
+                pass
+        if hasattr(self._local, "conn"):
+            self._local.conn = None
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
+
     def _run(self, sql, args=(), fetch=None):
         c = self._conn()
-        try:
-            with c:
-                cur = c.execute(sql, args)
-                if fetch == "one":
-                    row = cur.fetchone()
-                    return dict(row) if row else None
-                if fetch == "all":
-                    return [dict(r) for r in cur.fetchall()]
-                return cur.lastrowid
-        finally:
-            c.close()
+        with c:
+            cur = c.execute(sql, args)
+            if fetch == "one":
+                row = cur.fetchone()
+                return dict(row) if row else None
+            if fetch == "all":
+                return [dict(r) for r in cur.fetchall()]
+            return cur.lastrowid
 
     def _run_many(self, statements):
         # Several writes in one transaction: one commit, so one wait for the disk, and all of them or none.
         c = self._conn()
-        try:
-            with c:
-                for sql, args in statements:
-                    c.execute(sql, args)
-        finally:
-            c.close()
+        with c:
+            for sql, args in statements:
+                c.execute(sql, args)
 
     # ---- accounts
 
@@ -473,8 +520,10 @@ class Store:
         bad = set(fields) - allowed
         if bad:
             raise ValueError(f"cannot change {sorted(bad)}")
-        for key, val in fields.items():
-            self._run(f"UPDATE users SET {key} = ? WHERE id = ?", (val, user_id))
+        if not fields:
+            return
+        cols = ", ".join(f"{k} = ?" for k in fields)
+        self._run(f"UPDATE users SET {cols} WHERE id = ?", (*fields.values(), user_id))
 
     def count_enabled_admins(self):
         return self._run("SELECT COUNT(*) AS n FROM users WHERE is_admin = 1 AND disabled = 0",
@@ -578,13 +627,18 @@ class Store:
         return out
 
     def audit(self, event, actor=None, ip=None, detail=None):
-        now = time.time()
-        last = self._run("SELECT hash FROM audit_log ORDER BY id DESC LIMIT 1", fetch="one")
-        prev = last["hash"] if last else "0" * 64
-        payload = f"{prev}|{now}|{event}|{actor or ''}|{ip or ''}|{detail or ''}"
-        h = hashlib.sha256(payload.encode("utf-8")).hexdigest()
-        self._run("INSERT INTO audit_log (ts, event, actor, ip, detail, prev_hash, hash) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                  (now, event, actor, ip, detail, prev, h))
+        with self._audit_lock:
+            now = time.time()
+            c = self._conn()
+            with c:
+                last = c.execute("SELECT hash FROM audit_log ORDER BY id DESC LIMIT 1").fetchone()
+                prev = last["hash"] if last else "0" * 64
+                payload = f"{prev}|{now}|{event}|{actor or ''}|{ip or ''}|{detail or ''}"
+                h = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+                c.execute(
+                    "INSERT INTO audit_log (ts, event, actor, ip, detail, prev_hash, hash) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (now, event, actor, ip, detail, prev, h),
+                )
 
     # ---- prepaid credits (MCC)
     def credit_balance(self, user_id):
@@ -609,15 +663,18 @@ class Store:
 
     def decide_credit_request(self, req_id, approve, admin_id):
         with self._credit_lock:
-            row = self._run("SELECT * FROM credit_requests WHERE id = ?", (req_id,), fetch="one")
-            if row is None or row["status"] != "pending":
-                return False
-            now = time.time()
-            status = "approved" if approve else "rejected"
-            self._run("UPDATE credit_requests SET status = ?, decided_at = ?, decided_by = ? WHERE id = ?",
-                      (status, now, admin_id, req_id))
-            if approve:
-                self.adjust_credit(row["user_id"], row["tokens"])
+            c = self._conn()
+            with c:
+                row = c.execute("SELECT * FROM credit_requests WHERE id = ?", (req_id,)).fetchone()
+                if row is None or row["status"] != "pending":
+                    return False
+                now = time.time()
+                status = "approved" if approve else "rejected"
+                c.execute("UPDATE credit_requests SET status = ?, decided_at = ?, decided_by = ? WHERE id = ?",
+                          (status, now, admin_id, req_id))
+                if approve:
+                    c.execute("UPDATE users SET credit_tokens = credit_tokens + ? WHERE id = ?",
+                              (int(row["tokens"]), row["user_id"]))
         return True
 
     def login_throttle_all(self):
@@ -626,10 +683,14 @@ class Store:
     # ---- sessions
 
     def new_session(self, user_id, remember=False):
+        now = time.time()
+        if now - self._sessions_pruned_at > 3600:
+            self._sessions_pruned_at = now
+            self._run("DELETE FROM sessions WHERE expires_at < ?", (now,))
         token = secrets.token_urlsafe(32)
         life = REMEMBER_SECONDS if remember else SHORT_SESSION_SECONDS
         self._run("INSERT INTO sessions (token_hash, user_id, expires_at, remember) VALUES (?, ?, ?, ?)",
-                  (_token_hash(token), user_id, time.time() + life, int(bool(remember))))
+                  (_token_hash(token), user_id, now + life, int(bool(remember))))
         return token
 
     def session_user(self, token):
@@ -845,6 +906,15 @@ class Store:
                         (user_id, *days), fetch="one")
         return int(row["n"])
 
+    def usage_tokens_by_user(self, days):
+        # Batched token totals per user across the given day strings.
+        if not days:
+            return {}
+        marks = ",".join("?" for _ in days)
+        rows = self._run(f"SELECT user_id, COALESCE(SUM(tokens), 0) AS n FROM usage WHERE day IN ({marks}) GROUP BY user_id",
+                         tuple(days), fetch="all")
+        return {r["user_id"]: int(r["n"]) for r in rows}
+
     def usage_users_on(self, day, provider="all"):
         sql = ("SELECT d.user_id, u.username, SUM(d.requests) AS requests, SUM(d.tokens) AS tokens, "
                "SUM(d.messages) AS messages FROM usage_daily d JOIN users u ON u.id = d.user_id WHERE d.day = ?")
@@ -1038,4 +1108,6 @@ class Store:
         return row["value"] if row else ""
 
     def all_settings(self):
-        return {k: self.get_setting(k) for k in DEFAULT_SETTINGS}
+        rows = self._run("SELECT key, value FROM settings", fetch="all")
+        saved = {r["key"]: r["value"] for r in rows}
+        return {k: saved.get(k, DEFAULT_SETTINGS[k]) for k in DEFAULT_SETTINGS}

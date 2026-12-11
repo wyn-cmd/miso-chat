@@ -145,7 +145,5 @@ def chat_results(user_root, wanted, label_for, limit=MAX_CHATS):
             per_chat += 1
             if per_chat >= PER_CHAT:
                 break
-        if len(out) >= limit:
-            break
     out.sort(key=lambda row: row.get("ts") or "", reverse=True)
     return out[:limit]

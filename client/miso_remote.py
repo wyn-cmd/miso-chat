@@ -41,7 +41,7 @@ SETTINGS_PATH = os.path.join(os.path.expanduser("~"), ".miso_remote", "settings.
 USAGE_BAR_KINDS = ("daily", "weekly", "monthly")
 DEFAULT_USAGE_BAR = "daily"
 # Keep in step with VERSION at the project root. A server must share this major.minor.
-CLIENT_VERSION = "1.8.1"
+CLIENT_VERSION = "1.8.2"
 # Seconds to wait for the server during sign-in. Chat replies keep the longer default.
 LOGIN_TIMEOUT = 30
 # Seconds to wait for a plain read (GET) before one retry.

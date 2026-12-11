@@ -9,6 +9,7 @@ import json
 import os
 import re
 import secrets
+import tempfile
 import unicodedata
 
 FILE = "palace.json"
@@ -199,10 +200,17 @@ def copy_starting(src_folder, dst_folder):
     os.makedirs(dst_folder, exist_ok=True)
     with open(src, "rb") as f:
         data = f.read()
-    tmp = dst + ".tmp"
-    with open(tmp, "wb") as f:
-        f.write(data)
-    os.replace(tmp, dst)
+    fd, tmp = tempfile.mkstemp(prefix=".palace-", suffix=".tmp", dir=dst_folder)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.replace(tmp, dst)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def save(folder, raw, settings=None):
@@ -220,12 +228,19 @@ def save(folder, raw, settings=None):
             taken.add(candidate)
     cfg = validate_settings(settings, base=load_all(folder)[1])
     path = os.path.join(folder, FILE)
-    tmp = path + ".tmp"
     payload = {"entries": entries, "recursive": cfg["recursive"], "budget": cfg["budget"], "auto": cfg["auto"],
                "episodes": cfg["episodes"]}
-    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
-        json.dump(payload, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, path)
+    fd, tmp = tempfile.mkstemp(prefix=".palace-", suffix=".tmp", dir=folder)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
     return entries, cfg
 
 
@@ -273,6 +288,7 @@ def _word_pattern(key):
     return re.compile(r"(?<![a-z0-9])" + head + tail + r"(?![a-z0-9])")
 
 
+@functools.lru_cache(maxsize=4096)
 def _pattern(key, whole):
     k = _norm(key)
     if whole and re.fullmatch(r"[a-z0-9 '\-]+", k):
@@ -323,12 +339,12 @@ def block_for(entry):
 # fired, when a list is given, receives every entry whose keys matched this turn, before the budget cut, so the usage
 # counts can tell a trigger from a reply that actually used the entry.
 def match_entries(entries, texts, budget=DEFAULT_BUDGET, recursive=False, weights=None, fired=None):
-    texts = [str(t) for t in texts if t]
+    norm_texts = [_norm(str(t)) for t in texts if t]
     scans = {}
 
     def scan(depth):
         if depth not in scans:
-            scans[depth] = "\n".join(_norm(t) for t in texts[-depth:])
+            scans[depth] = "\n".join(norm_texts[-depth:])
         return scans[depth]
 
     active = [e for e in entries if e["enabled"]]

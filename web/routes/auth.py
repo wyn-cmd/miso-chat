@@ -94,7 +94,7 @@ def build(ctx):
             store.audit("login_success", user["username"], ip)
         if needs_rehash(user["pw_hash"]):
             # Hashes made at a lower scrypt cost are upgraded now that the password is known.
-            store.upgrade_hash(user["id"], password)
+            await run_in_threadpool(store.upgrade_hash, user["id"], password)
         if user["totp_enabled"]:
             # Two-factor sign-in: the password only opens a short pending session that finishes with a code.
             key = _server_key()
@@ -103,8 +103,8 @@ def build(ctx):
                 secret = secure.new_totp_secret()
                 store.set_totp(user["id"], secure.seal(key, secret, _totp_aad(user["id"])), True, False)
                 token = store.new_pending_session(user["id"], "setup", remember)
-                resp = JSONResponse({"setup_2fa": True, "secret": secret,
-                                     "qr": secure.qr_svg(secure.provisioning_uri(secret, user["username"]))})
+                qr = await run_in_threadpool(secure.qr_svg, secure.provisioning_uri(secret, user["username"]))
+                resp = JSONResponse({"setup_2fa": True, "secret": secret, "qr": qr})
             else:
                 token = store.new_pending_session(user["id"], "otp", remember)
                 resp = JSONResponse({"otp_required": True})

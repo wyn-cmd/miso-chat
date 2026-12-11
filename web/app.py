@@ -9,6 +9,7 @@
 #     MISO_DATA_DIR           app.db and per-user chat state (default: data inside the state folder)
 #     MISO_TRUSTED_PROXIES    comma-separated addresses or networks of reverse proxies whose X-Forwarded-For is trusted
 #     MISO_COOKIE_SECURE      defaults to 1; set to 0 only for plain-http testing on a private network
+import asyncio
 import collections
 import datetime
 import ipaddress
@@ -19,9 +20,12 @@ import queue
 import random
 import re
 import shutil
+import socket
 import sys
+import tempfile
 import threading
 import time
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -60,6 +64,10 @@ if not os.environ.get("MISO_SECRET_KEY"):
         _key = secure.new_server_key()
         with open(_env_path, "a", encoding="utf-8") as _f:
             _f.write(("" if not _before or _before.endswith("\n") else "\n") + "MISO_SECRET_KEY=" + _key + "\n")
+        try:
+            os.chmod(_env_path, 0o600)
+        except OSError:
+            pass
         os.environ["MISO_SECRET_KEY"] = _key
     except OSError:
         pass
@@ -375,6 +383,28 @@ def _lock_view(row, now):
 # ---- two-factor sign-in and backups: helpers
 
 _session_code_fails = {}   # user id -> (misses, locked until); guards codes and passwords entered while signed in
+_session_code_lock = threading.Lock()
+
+
+async def _read_body_limited(request, max_bytes, message="Request body is too large."):
+    # Streams raw upload bodies with a hard byte ceiling so chunked uploads cannot exhaust RAM.
+    cl = request.headers.get("content-length")
+    if cl:
+        try:
+            if int(cl) > max_bytes:
+                raise HTTPException(413, message)
+        except ValueError:
+            raise HTTPException(400, "Invalid Content-Length header.")
+    parts = []
+    total = 0
+    async for chunk in request.stream():
+        if not chunk:
+            continue
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(413, message)
+        parts.append(chunk)
+    return b"".join(parts)
 
 
 def _server_key():
@@ -400,15 +430,24 @@ def _open_secret(user):
 
 def _session_gate(user):
     # Five misses lock the signed-in checks for 15 minutes. The sign-in itself is limited by the account lock.
-    _misses, until = _session_code_fails.get(user["id"], (0, 0.0))
-    if time.time() < until:
-        raise HTTPException(429, "Too many wrong attempts. Wait 15 minutes and try again.")
+    now = time.time()
+    with _session_code_lock:
+        _misses, until = _session_code_fails.get(user["id"], (0, 0.0))
+        if now < until:
+            raise HTTPException(429, "Too many wrong attempts. Wait 15 minutes and try again.")
+        if until and now >= until:
+            _session_code_fails.pop(user["id"], None)
 
 
 def _session_miss(user, message):
-    misses, _until = _session_code_fails.get(user["id"], (0, 0.0))
-    misses += 1
-    _session_code_fails[user["id"]] = (0, time.time() + 900) if misses >= 5 else (misses, 0.0)
+    now = time.time()
+    with _session_code_lock:
+        if len(_session_code_fails) > 1000:
+            for k in [k for k, (_m, u) in _session_code_fails.items() if u and u <= now]:
+                _session_code_fails.pop(k, None)
+        misses, _until = _session_code_fails.get(user["id"], (0, 0.0))
+        misses += 1
+        _session_code_fails[user["id"]] = (0, now + 900) if misses >= 5 else (misses, 0.0)
     raise HTTPException(401, message)
 
 
@@ -417,7 +456,8 @@ def _check_session_code(user, code):
     ok, step = secure.check_code(_open_secret(user), str(code or ""), last_step=user["totp_step"])
     if not ok:
         _session_miss(user, "That code is wrong. Enter the one showing in your app now.")
-    _session_code_fails.pop(user["id"], None)
+    with _session_code_lock:
+        _session_code_fails.pop(user["id"], None)
     return step
 
 
@@ -435,6 +475,27 @@ def _build_backup(st, kind, password):
         backup.snapshot_db(os.path.join(st.data_dir, "app.db"), snap)
         entries, total = backup.plan(st.char_root, st.data_dir, kind, snap)
         return secure.encrypt_archive(password, entries, backup.manifest(kind, entries, total, APP_VERSION))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _build_backup_file(st, kind, password):
+    # Streams the encrypted backup into a temporary file on disk so large backups do not spike RAM.
+    tmp = backup.make_snapshot_dir()
+    fd, out_path = tempfile.mkstemp(prefix="miso-backup-", suffix=".mbk")
+    os.close(fd)
+    try:
+        snap = os.path.join(tmp, "app.db")
+        backup.snapshot_db(os.path.join(st.data_dir, "app.db"), snap)
+        entries, total = backup.plan(st.char_root, st.data_dir, kind, snap)
+        secure.encrypt_archive_to_file(password, entries, backup.manifest(kind, entries, total, APP_VERSION), out_path)
+        return out_path
+    except BaseException:
+        try:
+            os.unlink(out_path)
+        except OSError:
+            pass
+        raise
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -532,7 +593,7 @@ class AppState:
         self.client = client
         self.data_dir = data_dir
         self.char_root = char_root
-        self.slots = {}                       # (user_id, profile) -> Slot
+        self.slots = collections.OrderedDict()  # (user_id, profile, ...) -> Slot (LRU bounded)
         self.slots_lock = threading.Lock()
         self.rpm = collections.deque()        # timestamps of recent calls to Gemini and the other providers
         self.rpm_ds = collections.deque()     # timestamps of recent DeepSeek calls, with their own minute budget
@@ -567,7 +628,12 @@ def _csrf(request):
 
 
 def _current_user(request):
-    return S(request).store.session_user(request.cookies.get(COOKIE))
+    if hasattr(request.state, "user_loaded"):
+        return request.state.user
+    user = S(request).store.session_user(request.cookies.get(COOKIE))
+    request.state.user = user
+    request.state.user_loaded = True
+    return user
 
 
 def require(request, allow_change=False, admin=False):
@@ -779,14 +845,50 @@ def _budget_view(st, user):
 BUDGET_WARN_LEVELS = (80, 100)   # percent of a window's budget used at which the webhook is sent
 
 
+def _is_safe_webhook_url(url):
+    # Reject non-http(s) URLs and hostnames resolving to loopback, private, link-local or reserved IPs.
+    try:
+        parsed = urllib.parse.urlparse(url)
+    except ValueError:
+        return False
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return False
+    host = parsed.hostname.strip().lower()
+    if host in ("localhost", "localhost.localdomain") or host.endswith(".local"):
+        return False
+    try:
+        infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)
+    except OSError:
+        return False
+    for info in infos:
+        try:
+            addr = ipaddress.ip_address(info[4][0])
+        except ValueError:
+            return False
+        if addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_multicast or addr.is_reserved or addr.is_unspecified:
+            return False
+    return bool(infos)
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_WEBHOOK_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
 # Posts one JSON message to the budget webhook. Runs on its own thread so a slow receiver never holds a turn.
 # The body carries "text" (read by Slack-style receivers) and "content" (Discord-style), plus the fields.
 def _post_budget_webhook(url, text, fields):
+    if not _is_safe_webhook_url(url):
+        log("budget webhook skipped: target address is not a public host")
+        return
     body = json.dumps({"text": text, "content": text, **fields}).encode("utf-8")
     req = urllib.request.Request(url, data=body, method="POST",
                                  headers={"Content-Type": "application/json", "User-Agent": "miso-chat"})
     try:
-        with urllib.request.urlopen(req, timeout=8) as resp:
+        with _WEBHOOK_OPENER.open(req, timeout=8) as resp:
             resp.read(1)
     except (OSError, ValueError) as err:
         log(f"budget webhook failed: {err}")
@@ -1208,9 +1310,11 @@ def _mood_tick(st):
     for row in st.store.mood_rows():
         uid, name = row["user_id"], row["character"]
         now = time.time()
-        state = mood.advance(mood.load(row, now), now)
+        loaded = mood.load(row, now)
+        state = mood.advance(dict(loaded), now)
         if not mood.outreach_due(state, now):
-            st.store.mood_save(uid, name, state)
+            if state != loaded:
+                st.store.mood_save(uid, name, state)
             continue
         try:
             sent = _fire_checkin(st, uid, name)
@@ -1552,6 +1656,9 @@ def _apply_switches(st, engine):
     engine.policy_enabled = st.store.get_setting("memory_policy_enabled") == "1"
 
 
+MAX_SLOTS = 64
+
+
 def _slot(st, user, name, is_group):
     persona = _persona_for(st, user)
     thinking = _thinking_on(st, user)
@@ -1561,6 +1668,8 @@ def _slot(st, user, name, is_group):
     key = (user["id"], name, persona, thinking, reasoning)
     with st.slots_lock:
         slot = st.slots.get(key)
+        if slot is not None:
+            st.slots.move_to_end(key)
     if slot is not None:
         slot.engine.reasoning = reasoning
         slot.engine.reasoning_levels = reasoning_levels
@@ -1624,7 +1733,19 @@ def _slot(st, user, name, is_group):
     _apply_chat_settings(st, user, name, engine)
     slot = Slot(engine, threading.Lock())
     with st.slots_lock:
-        return st.slots.setdefault(key, slot)
+        existing = st.slots.get(key)
+        if existing is not None:
+            st.slots.move_to_end(key)
+            return existing
+        st.slots[key] = slot
+        # Evict oldest idle slots when over the LRU cap.
+        if len(st.slots) > MAX_SLOTS:
+            for old_key, old_slot in list(st.slots.items()):
+                if len(st.slots) <= MAX_SLOTS:
+                    break
+                if old_key != key and not old_slot.lock.locked():
+                    st.slots.pop(old_key, None)
+        return slot
 
 
 def _drop_slot(st, user, name):
@@ -2061,21 +2182,23 @@ def _after_reply(st, user, name, slot, pending, job, prev=None):
         pending.done.set()
 
 
-def _run_turn(st, user, name, slot, message, regen=False, call=False, today=""):
+async def _run_turn(st, user, name, slot, message, regen=False, call=False, today=""):
     # today is the user's local date (YYYY-MM-DD) from the browser or terminal, for the character's birthday.
-    # Run one turn on a worker thread and yield SSE events.
-    #
-    # Gemini calls block, so they never run on the event loop. Events, in order:
-    # delta* (streamed text, speaker + text so far), then done (final replies) or error,
-    # then usage, then the stream ends. The turn is saved on the server even if the
-    # browser disconnects mid-stream.
-    events = queue.Queue()
+    # Run one turn on a worker thread and yield SSE events asynchronously so open streams do not hold
+    # AnyIO worker threads. Events, in order: delta* (streamed text, speaker + text so far), then done
+    # (final replies) or error, then usage, then the stream ends. The turn is saved on the server even
+    # if the browser disconnects mid-stream.
+    loop = asyncio.get_running_loop()
+    events = asyncio.Queue()
+
+    def emit(item):
+        loop.call_soon_threadsafe(events.put_nowait, item)
 
     def on_delta(speaker, text):
-        events.put(("delta", {"speaker": speaker, "text": slot.engine.restore(text)}))
+        emit(("delta", {"speaker": speaker, "text": slot.engine.restore(text)}))
 
     def on_think(speaker, text):
-        events.put(("thinking", {"speaker": speaker, "text": text}))
+        emit(("thinking", {"speaker": speaker, "text": text}))
 
     def worker():
         try:
@@ -2084,23 +2207,23 @@ def _run_turn(st, user, name, slot, message, regen=False, call=False, today=""):
                 # re-check under the lock: two requests can pass the pre-check together
                 cap = _effective_cap(st, user)
                 if st.store.usage_today(user["id"])["requests"] >= cap:
-                    events.put(("error", {"code": "cap_reached",
-                                          "message": f"Daily request cap reached ({cap}). "
-                                                     "It resets at midnight Pacific."}))
+                    emit(("error", {"code": "cap_reached",
+                                    "message": f"Daily request cap reached ({cap}). "
+                                               "It resets at midnight Pacific."}))
                     return
                 blocked = _budget_block(st, user)   # re-checked under the lock, like the request cap
                 if blocked:
-                    events.put(("error", {"code": "budget_reached", "message": blocked}))
+                    emit(("error", {"code": "budget_reached", "message": blocked}))
                     return
                 if regen and slot.engine.regen_count() >= MAX_REGENERATIONS:
-                    events.put(("error", {"code": "regen_limit",
-                                          "message": f"This message already has {MAX_REGENERATIONS} regenerations, "
-                                                       "the most allowed. Send a new message to carry on."}))
+                    emit(("error", {"code": "regen_limit",
+                                    "message": f"This message already has {MAX_REGENERATIONS} regenerations, "
+                                               "the most allowed. Send a new message to carry on."}))
                     return
                 if regen:
                     text = slot.engine.begin_regenerate()
                     if text is None:
-                        events.put(("error", {"code": "nothing", "message": "There is no reply to regenerate yet."}))
+                        emit(("error", {"code": "nothing", "message": "There is no reply to regenerate yet."}))
                         return
                 try:
                     started = time.time()
@@ -2143,13 +2266,13 @@ def _run_turn(st, user, name, slot, message, regen=False, call=False, today=""):
                 except Exception as err:
                     log(f"turn failed for user {user['id']} on {name}: {err}")
                     _drop_slot(st, user, name)
-                    events.put(("error", {"code": "server",
-                                          "message": "Something broke on the server. Your message was not saved."}))
+                    emit(("error", {"code": "server",
+                                    "message": "Something broke on the server. Your message was not saved."}))
                     return
                 if not result.ok:
                     _drop_slot(st, user, name)
                     detail = (result.error or "no answer")[:200]
-                    events.put(("error", {"code": "model_failed", "message": f"No model answered: {detail}"}))
+                    emit(("error", {"code": "model_failed", "message": f"No model answered: {detail}"}))
                     return
                 if result.replies and not regen:   # a new user message was accepted: count it for the character
                     _count_character_message(st, user, name)
@@ -2163,26 +2286,40 @@ def _run_turn(st, user, name, slot, message, regen=False, call=False, today=""):
                     st.store.add_usage(user["id"], messages=(0 if regen else 1) + len(result.replies),
                                        provider=provider_of(model_used), model=model_used)
                 _check_budget_alerts(st, user)
-                events.put(("usage", _usage_summary(st, user)))
-                events.put(("done", {
+                emit(("usage", _usage_summary(st, user)))
+                eng = slot.engine
+                hlen = len(eng.full_history)
+                n_rep = len(result.replies)
+                reply_indices = list(range(max(0, hlen - n_rep), hlen))
+                user_idx = (reply_indices[0] - 1) if reply_indices and reply_indices[0] > 0 else None
+                last_msg = eng.full_history[-1] if eng.full_history else {}
+                variants_list = last_msg.get("variants") if isinstance(last_msg, dict) else None
+                variant_idx = last_msg.get("variant", 0) if isinstance(last_msg, dict) else 0
+                emit(("done", {
                     "replies": [{"speaker": r.speaker, "color": r.color, "text": r.display, "model": r.model,
-                                 "thinking": r.thinking, "emotion": r.emotion}
-                                for r in result.replies],
+                                 "thinking": r.thinking, "emotion": r.emotion,
+                                 "idx": reply_indices[i] if i < len(reply_indices) else None}
+                                for i, r in enumerate(result.replies)],
                     "selected": result.selected,
                     "selector_note": result.selector_note,
+                    "history_len": hlen,
+                    "user_idx": user_idx,
+                    "variant": variant_idx,
+                    "variants": len(variants_list) if variants_list else 1,
+                    "regen_count": eng.regen_count(),
+                    "context": eng.context_estimate(),
                 }))
                 # The decision model's emotion for a one-to-one reply, after the reply is already on its way. It arrives
                 # as its own event, and is saved to the chat before the next message is read. A failure leaves the
                 # reply as it is.
-                eng = slot.engine
                 if result.replies and not eng.is_group and not eng.is_novel and eng.decision_active():
                     try:
                         found = eng.decide_emotion(regen)
                         if found.get("emotion"):
                             eng.apply_decisions(found, result)
                             eng.save()
-                            events.put(("emotion", {"speaker": result.replies[-1].speaker,
-                                                    "emotion": found["emotion"]}))
+                            emit(("emotion", {"speaker": result.replies[-1].speaker,
+                                              "emotion": found["emotion"]}))
                     except Exception as err:
                         # The decision did not run: the model is marked down, so the next replies use their own emotion
                         # instruction and the keyword rules until it is tried again.
@@ -2211,13 +2348,13 @@ def _run_turn(st, user, name, slot, message, regen=False, call=False, today=""):
                     threading.Thread(target=_after_reply, args=(st, user, name, slot, pending, job, prev),
                                      daemon=True).start()
         finally:
-            events.put(_END)
+            emit(_END)
 
     threading.Thread(target=worker, daemon=True).start()
     while True:
         try:
-            item = events.get(timeout=15)
-        except queue.Empty:
+            item = await asyncio.wait_for(events.get(), timeout=15)
+        except asyncio.TimeoutError:
             # A comment keeps a quiet stream alive through proxies and phone radios while the model thinks.
             # The browser ignores blocks with no event, and the turn still saves if it disconnects.
             yield ": ping\n\n"
@@ -2414,14 +2551,27 @@ class BodyLimit:
         return await self.app(scope, again, send)
 
 
+_GZIP_BYPASS = (
+    "/api/chat", "/api/regenerate", "/api/icon/", "/api/background/", "/api/expression/",
+    "/api/character-music/", "/api/gallery/", "/api/admin/backup",
+    "/static/defaults/", "/static/fonts/",
+)
+
+
 class StaticGzip:
-    # Compresses text responses: the static scripts and styles, the HTML pages and the JSON API. The
-    # middleware leaves streaming replies (text/event-stream), images, fonts and audio alone, so chat
-    # replies still stream as they are written and media is never buffered or compressed twice.
+    # Compresses text responses: the static scripts and styles, the HTML pages and the JSON API.
+    # Bypasses SSE endpoints and already-compressed binary media so streams are never buffered and
+    # images/fonts/audio/backups are not compressed twice.
     def __init__(self, app):
+        self.app = app
         self.gzip = GZipMiddleware(app, minimum_size=512)
 
     async def __call__(self, scope, receive, send):
+        if scope.get("type") == "http":
+            path = scope.get("path") or ""
+            if path.startswith(_GZIP_BYPASS):
+                await self.app(scope, receive, send)
+                return
         await self.gzip(scope, receive, send)
 
 
@@ -2505,8 +2655,13 @@ def make_app(client=None, data_dir=None, char_root=None):
     # a short cooldown with Retry-After, never a permanent block; sign-in has its own failed-attempt limits.
     _RATE_EXEMPT = ("/api/icon/", "/api/background/", "/api/version", "/api/client/",
                     "/api/minigames/file", "/api/minigames/asset")
-    _rate_hits = {}
+    _RATE_MAX_KEYS = 10000
+    _rate_hits = collections.OrderedDict()
     _rate_lock = threading.Lock()
+
+    @app.get("/healthz")
+    def healthz():
+        return {"ok": True, "version": APP_VERSION}
 
     @app.middleware("http")
     async def rate_limit(request: Request, call_next):
@@ -2518,6 +2673,8 @@ def make_app(client=None, data_dir=None, char_root=None):
         if cookie:
             try:
                 u = st.store.session_user(cookie)
+                request.state.user = u
+                request.state.user_loaded = True
                 if u:
                     uid = u["id"]
             except Exception:
@@ -2529,17 +2686,22 @@ def make_app(client=None, data_dir=None, char_root=None):
         per_second, per_minute = (10, 900) if ds else (30, 600)
         now = time.time()
         with _rate_lock:
-            hits = _rate_hits.setdefault(key, [])
+            hits = _rate_hits.get(key)
+            if hits is None:
+                hits = collections.deque()
+                _rate_hits[key] = hits
+            else:
+                _rate_hits.move_to_end(key)
             cutoff = now - 60.0
             while hits and hits[0] < cutoff:
-                hits.pop(0)
+                hits.popleft()
             recent_second = sum(1 for t in hits if t >= now - 1.0)
             if recent_second >= per_second or len(hits) >= per_minute:
                 return JSONResponse({"detail": "Too many requests. Please wait a moment."},
                                     status_code=429, headers={"Retry-After": "2"})
             hits.append(now)
-            if len(hits) > 2000:
-                _rate_hits.pop(key, None)
+            while len(_rate_hits) > _RATE_MAX_KEYS:
+                _rate_hits.popitem(last=False)
         return await call_next(request)
 
     # The route handlers live in web/routes, one module per area. They share this context.

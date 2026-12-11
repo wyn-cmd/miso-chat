@@ -247,8 +247,9 @@ function sendToLogin() {
   if (location.pathname !== "/login") location.href = "/login";
 }
 
-async function api(method, url, body) {
+async function api(method, url, body, extra) {
   const opts = { method, headers: { "X-Requested-With": "roleplay" }, credentials: "same-origin" };
+  if (extra && extra.signal) opts.signal = extra.signal;
   if (body !== undefined) {
     opts.headers["Content-Type"] = "application/json";
     opts.body = JSON.stringify(body);
@@ -282,13 +283,15 @@ function loadScript(src) {
 }
 
 // POST /api/chat (or /api/regenerate) answers with server-sent events. handlers: delta, done, usage, error.
-async function streamChat(body, handlers, path = "/api/chat") {
-  const r = await fetch(path, {
+async function streamChat(body, handlers, path = "/api/chat", signal = null) {
+  const fetchOpts = {
     method: "POST",
     headers: { "X-Requested-With": "roleplay", "Content-Type": "application/json", "Accept": "text/event-stream" },
     credentials: "same-origin",
     body: JSON.stringify(body),
-  });
+  };
+  if (signal) fetchOpts.signal = signal;
+  const r = await fetch(path, fetchOpts);
   if (!r.ok) {
     let data = {};
     try { data = await r.json(); } catch (e) { /* empty body */ }
@@ -302,39 +305,48 @@ async function streamChat(body, handlers, path = "/api/chat") {
     return;
   }
   const reader = r.body.getReader();
+  const onAbort = () => { try { reader.cancel(); } catch (e) {} };
+  if (signal) {
+    if (signal.aborted) { onAbort(); return; }
+    signal.addEventListener("abort", onAbort, { once: true });
+  }
   const decoder = new TextDecoder();
   let buffer = "";
   let finished = false;
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let cut;
-    while ((cut = buffer.indexOf("\n\n")) >= 0) {
-      const block = buffer.slice(0, cut);
-      buffer = buffer.slice(cut + 2);
-      let event = "message";
-      let data = "";
-      for (const line of block.split("\n")) {
-        if (line.startsWith("event: ")) event = line.slice(7);
-        else if (line.startsWith("data: ")) data += line.slice(6);
-      }
-      if (!data) continue;
-      const payload = JSON.parse(data);
-      if (event === "error") {
-        finished = true;
-        const err = new Error(payload.message);
-        err.code = payload.code;
-        if (handlers.error) handlers.error(err);
-      } else if (event === "done") {
-        finished = true;
-        if (handlers.done) handlers.done(payload);
-      } else if (handlers[event]) {
-        handlers[event](payload);
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let cut;
+      while ((cut = buffer.indexOf("\n\n")) >= 0) {
+        const block = buffer.slice(0, cut);
+        buffer = buffer.slice(cut + 2);
+        let event = "message";
+        let data = "";
+        for (const line of block.split("\n")) {
+          if (line.startsWith("event: ")) event = line.slice(7);
+          else if (line.startsWith("data: ")) data += line.slice(6);
+        }
+        if (!data) continue;
+        const payload = JSON.parse(data);
+        if (event === "error") {
+          finished = true;
+          const err = new Error(payload.message);
+          err.code = payload.code;
+          if (handlers.error) handlers.error(err);
+        } else if (event === "done") {
+          finished = true;
+          if (handlers.done) handlers.done(payload);
+        } else if (handlers[event]) {
+          handlers[event](payload);
+        }
       }
     }
+  } finally {
+    if (signal) signal.removeEventListener("abort", onAbort);
   }
-  if (!finished && handlers.error) {
+  if (!finished && !(signal && signal.aborted) && handlers.error) {
     handlers.error(new Error(t("The connection dropped. Your message may still have been saved; reloading the chat will show it.")));
   }
 }
@@ -709,6 +721,7 @@ function bindArtGesture() {
   artGestureBound = true;
   const events = ["pointerdown", "touchstart", "click"];
   const once = () => {
+    artGestureBound = false;
     for (const ev of events) document.removeEventListener(ev, once, true);
     retryBlockedVideos();
   };

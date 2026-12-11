@@ -19,6 +19,7 @@ from web.app import (
     _media_for,
     _private_group_root,
     _read_body,
+    _read_body_limited,
     _system_sink,
     _writer_models,
     require,
@@ -83,7 +84,7 @@ def build(ctx):
         _csrf(request)
         user = require(request)
         body = _read_body(await request.json())
-        try:
+        def _create():
             out = editor.write_card(st.char_root, str(body.get("name", "")), body.get("card", ""),
                                     body.get("context", ""), body.get("colour", ""), creating=True,
                                     sandbox_on=(bool(body["sandbox"]) if ("sandbox" in body and user["is_admin"]) else None),
@@ -91,9 +92,11 @@ def build(ctx):
                                     author_note=body.get("author_note"), relationship_settings=body.get("relationship"),
                                     birthday=body.get("birthday"))
             editor.record_creator(editor.folder_of(st.char_root, str(body.get("name", ""))), user["username"])
+            return out
+        try:
+            return await run_in_threadpool(_create)
         except editor.EditorError as err:
             raise HTTPException(400, str(err))
-        return out
 
     @router.put("/api/admin/characters/{name}")
     async def editor_update(name: str, request: Request):
@@ -101,25 +104,28 @@ def build(ctx):
         user = require(request)
         _require_editor(user, name)
         body = _read_body(await request.json())
+        old_name = name
         new_name = str(body.get("new_name") or "").strip()
         if new_name and new_name != name:
             try:
-                editor.rename_character(st.char_root, name, new_name, st.data_dir)
+                await run_in_threadpool(editor.rename_character, st.char_root, name, new_name, st.data_dir)
             except editor.EditorError as err:
                 raise HTTPException(400, str(err))
             name = new_name
         try:
-            out = editor.write_card(st.char_root, name, body.get("card", ""),
-                                    body.get("context", ""), body.get("colour", ""), creating=False,
-                                    sandbox_on=(bool(body["sandbox"]) if ("sandbox" in body and user["is_admin"]) else None),
-                                    profile=body.get("profile"), example_messages=body.get("examples"),
-                                    author_note=body.get("author_note"), relationship_settings=body.get("relationship"),
-                                    birthday=body.get("birthday"))
+            out = await run_in_threadpool(
+                editor.write_card, st.char_root, name, body.get("card", ""),
+                body.get("context", ""), body.get("colour", ""), creating=False,
+                sandbox_on=(bool(body["sandbox"]) if ("sandbox" in body and user["is_admin"]) else None),
+                profile=body.get("profile"), example_messages=body.get("examples"),
+                author_note=body.get("author_note"), relationship_settings=body.get("relationship"),
+                birthday=body.get("birthday"))
         except editor.EditorError as err:
             raise HTTPException(400, str(err))
+        evict_folders = {folder_for(old_name), folder_for(name)}
         with st.slots_lock:
-            for k in [k for k in st.slots if k[1] == folder_for(name)]:
-                st.slots.pop(k, None)   # cached engines hold the old card
+            for k in [k for k in st.slots if k[1] in evict_folders]:
+                st.slots.pop(k, None)   # cached engines hold the old card or old name
         return out
 
     @router.put("/api/admin/characters/{name}/relationship")
@@ -144,9 +150,9 @@ def build(ctx):
     async def editor_icon(name: str, request: Request):
         _csrf(request)
         _require_editor(require(request), name)
-        data = await request.body()
+        data = await _read_body_limited(request, 25 * 1024 * 1024, "Icons can be up to 25 MB.")
         try:
-            editor.save_icon(st.char_root, name, data)
+            await run_in_threadpool(editor.save_icon, st.char_root, name, data)
         except editor.EditorError as err:
             raise HTTPException(400, str(err))
         return {"ok": True}
@@ -185,15 +191,26 @@ def build(ctx):
                 digest.update(block)
         return {"sha256": digest.hexdigest()}
 
+    _client_hash_cache = {"key": None, "sha256": None}
+
     @router.get("/api/version")
     def server_version():
         # Public on purpose: the terminal client reads it before it logs in. client_sha256 is the hash of the
         # client file this server would hand out, so a client that downloads an update can check it arrived whole.
         client_file = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(ctx.app_file))), "client", "miso_remote.py")
         digest = None
-        if os.path.isfile(client_file):
-            with open(client_file, "rb") as f:
-                digest = hashlib.sha256(f.read()).hexdigest()
+        try:
+            stat = os.stat(client_file)
+            key = (stat.st_mtime_ns, stat.st_size)
+            if _client_hash_cache["key"] == key:
+                digest = _client_hash_cache["sha256"]
+            else:
+                with open(client_file, "rb") as f:
+                    digest = hashlib.sha256(f.read()).hexdigest()
+                _client_hash_cache["key"] = key
+                _client_hash_cache["sha256"] = digest
+        except OSError:
+            digest = None
         return {"version": APP_VERSION, "client_sha256": digest}
 
     @router.get("/api/client/miso_remote.py")
@@ -210,7 +227,7 @@ def build(ctx):
     async def editor_import(request: Request):
         _csrf(request)
         user = require(request)
-        data = await request.body()
+        data = await _read_body_limited(request, 64 * 1024 * 1024, "Character archives can be up to 64 MB.")
         try:
             return await run_in_threadpool(transfer.import_zip, st.char_root, st.data_dir, user["id"],
                                            user["username"], data, admin=bool(user["is_admin"]))
@@ -237,7 +254,7 @@ def build(ctx):
     async def editor_background_add(name: str, request: Request):
         _csrf(request)
         _require_editor(require(request), name)
-        data = await request.body()
+        data = await _read_body_limited(request, 25 * 1024 * 1024, "Backgrounds can be up to 25 MB.")
         try:
             bid = await run_in_threadpool(editor.add_background, st.char_root, name, data)
         except editor.EditorError as err:
@@ -266,8 +283,9 @@ def build(ctx):
         _csrf(request)
         _require_editor(require(request), name)
         folder = _character_folder(name)
+        data = await _read_body_limited(request, 30 * 1024 * 1024, "Music tracks can be up to 30 MB.")
         try:
-            await run_in_threadpool(music.add, folder, await request.body(), title)
+            await run_in_threadpool(music.add, folder, data, title)
         except music.MusicError as err:
             raise HTTPException(400, str(err))
         return {"ok": True, "music": music.character_tracks(st.char_root, name)}
@@ -322,8 +340,8 @@ def build(ctx):
         folder = _character_folder(name)
         try:
             expressions.set_state(folder, bool(body.get("agentic")), bool(body.get("emotions")))
-        except OSError as err:
-            raise HTTPException(400, str(err))
+        except OSError:
+            raise HTTPException(400, "Could not save agentic settings.")
         return expressions.view(folder)
 
     @router.post("/api/admin/characters/{name}/expression/{emotion}")
@@ -331,8 +349,9 @@ def build(ctx):
         _csrf(request)
         _require_editor(require(request), name)
         folder = _character_folder(name)
+        data = await _read_body_limited(request, 15 * 1024 * 1024, "Expression images can be up to 15 MB.")
         try:
-            await run_in_threadpool(expressions.save_image, folder, emotion, await request.body(),
+            await run_in_threadpool(expressions.save_image, folder, emotion, data,
                                     editor.shrink_picture)
         except (expressions.ExpressionError, editor.EditorError) as err:
             raise HTTPException(400, str(err))
@@ -383,9 +402,9 @@ def build(ctx):
     async def editor_voice_sample(name: str, request: Request):
         _csrf(request)
         _require_editor(require(request), name)
+        data = await _read_body_limited(request, 20 * 1024 * 1024, "Voice samples can be up to 20 MB.")
         try:
-            data = await run_in_threadpool(voice.save_character_sample, _character_folder(name),
-                                           await request.body())
+            data = await run_in_threadpool(voice.save_character_sample, _character_folder(name), data)
         except voice.VoiceError as err:
             raise HTTPException(400, str(err))
         return {"voice": data["voice"], "lang": data["lang"], "sample": bool(data["sample"])}
@@ -443,12 +462,10 @@ def build(ctx):
         from urllib.parse import unquote
         _csrf(request)
         require(request)
-        if int(request.headers.get("content-length") or 0) > ocr.MAX_BYTES + 4096:
-            raise HTTPException(413, "Files can be up to 10 MB.")
-        data = await request.body()
+        data = await _read_body_limited(request, ocr.MAX_BYTES + 4096, "Files can be up to 10 MB.")
         filename = unquote(request.headers.get("x-filename", ""))
         try:
-            return cardimport.from_file(filename, data)
+            return await run_in_threadpool(cardimport.from_file, filename, data)
         except cardimport.CardError as err:
             raise HTTPException(400, str(err))
 
@@ -458,10 +475,8 @@ def build(ctx):
         from urllib.parse import unquote
         _csrf(request)
         user = require(request)
-        if int(request.headers.get("content-length") or 0) > ocr.MAX_BYTES + 4096:
-            raise HTTPException(413, "Files can be up to 10 MB.")
         _check_caps(st, user)
-        data = await request.body()
+        data = await _read_body_limited(request, ocr.MAX_BYTES + 4096, "Files can be up to 10 MB.")
         filename = unquote(request.headers.get("x-filename", ""))
         try:
             text, notes = await run_in_threadpool(ocr.extract, filename, data)
