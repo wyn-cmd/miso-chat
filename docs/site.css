@@ -24,6 +24,7 @@
   --rule: #243140;
   --accent: #8fd3cc;
   --accent-2: #86b8d9;
+  --accent-3: #c4cfdb;
   --accent-ink: #071816;
   --cta-bg: #e8eef5;
   --cta-ink: #0b1016;
@@ -45,6 +46,7 @@
   --rule: #cfd9e3;
   --accent: #1d7770;
   --accent-2: #2f6f98;
+  --accent-3: #34465a;
   --accent-ink: #f4fbfa;
   --cta-bg: #111b26;
   --cta-ink: #ffffff;
@@ -71,6 +73,7 @@
   --rule: #3f3428;
   --accent: #e9b25a;
   --accent-2: #f3c988;
+  --accent-3: #decfb9;
   --accent-ink: #241a0d;
   --cta-bg: #f4ecdd;
   --cta-ink: #191410;
@@ -95,6 +98,7 @@
   --rule: #dbcfb7;
   --accent: #8a5f16;
   --accent-2: #96630f;
+  --accent-3: #4c3d29;
   --accent-ink: #fbf7ec;
   --cta-bg: #241a10;
   --cta-ink: #fbf7ec;
@@ -124,6 +128,7 @@
   --rule: rgba(143, 210, 247, 0.22);
   --accent: #6fc8ff;
   --accent-2: #5de0c5;
+  --accent-3: #8fd2f7;
   --accent-ink: #04202e;
   --cta-bg: #6fc8ff;
   --cta-ink: #041c2c;
@@ -150,6 +155,7 @@
   --rule: rgba(20, 60, 100, 0.14);
   --accent: #2f9fd8;
   --accent-2: #2ca58d;
+  --accent-3: #8fd2f7;
   --accent-ink: #ffffff;
   --cta-bg: #0b1c2c;
   --cta-ink: #ffffff;
@@ -184,6 +190,7 @@
   --rule: rgba(255, 255, 255, 0.10);
   --accent: #4cc4ff;
   --accent-2: #9b8cff;
+  --accent-3: #4ade80;
   --accent-ink: #04121f;
   --cta-bg: #4cc4ff;
   --cta-ink: #04121f;
@@ -208,6 +215,7 @@
   --rule: rgba(9, 20, 40, 0.10);
   --accent: #0b7fd4;
   --accent-2: #6a4ce0;
+  --accent-3: #14884a;
   --accent-ink: #ffffff;
   --cta-bg: #0b7fd4;
   --cta-ink: #ffffff;
@@ -228,6 +236,7 @@ html {
 body {
   margin: 0;
   min-height: 100vh;
+  isolation: isolate;
   font-family: var(--font-body);
   font-size: 16px;
   line-height: 1.6;
@@ -236,6 +245,47 @@ body {
   background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
   transition: background-color 220ms ease, color 220ms ease;
+}
+
+/* ---- Ambient drifting circle field (ported directly from Miso Chat's style.css / plexiglass.css) ---- */
+.ambient-field {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  container-type: size;
+  --tone-1: var(--accent);
+  --tone-2: var(--accent-2);
+  --tone-3: var(--accent-3);
+}
+
+:root[data-look="plexiglass"] .ambient-field {
+  --tone-1: #8ed3ff;
+  --tone-2: #b6e6ff;
+  --tone-3: #d4f1ff;
+}
+
+.ambient-circle {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--s);
+  height: var(--s);
+  background: radial-gradient(circle closest-side, color-mix(in oklab, var(--tone) var(--a), transparent), transparent 46%);
+  transform: translate(calc(var(--x0) - 50%), calc(var(--y0) - 50%));
+  animation: ambient-drift var(--cd, 75s) ease-in-out var(--cs, 0s) infinite alternate;
+}
+
+@keyframes ambient-drift {
+  0%   { transform: translate(calc(var(--x0) - 50%), calc(var(--y0) - 50%)); }
+  35%  { transform: translate(calc(var(--x1) - 50%), calc(var(--y1) - 50%)); }
+  70%  { transform: translate(calc(var(--x2) - 50%), calc(var(--y2) - 50%)); }
+  100% { transform: translate(calc(var(--x3) - 50%), calc(var(--y3) - 50%)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ambient-circle { animation: none; }
 }
 
 a { color: var(--accent); text-decoration: none; }
