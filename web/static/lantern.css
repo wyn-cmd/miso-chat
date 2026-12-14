@@ -50,6 +50,11 @@
   background-attachment: fixed;
   background-repeat: no-repeat;
 }
+:root[data-look="lantern"][data-theme="light"] body {
+  background-image:
+    radial-gradient(900px 560px at 8% -8%, color-mix(in oklab, var(--color-accent) 14%, transparent), transparent 64%),
+    radial-gradient(700px 420px at 100% 0%, color-mix(in oklab, var(--color-jade) 8%, transparent), transparent 60%);
+}
 
 /* Sharper, editorial corners on everything but the true circles. */
 :root[data-look="lantern"] button:not(.home-info):not(.fav-star),
@@ -63,10 +68,12 @@
 
 /* The primary action is the room's own ink turned into a block: a cream block with a soot label in the dark look, the
    reverse on washi. Squared corners, not a pill. */
-:root[data-look="lantern"] button:not(.ghost):not(.char-item):not(.icon-btn):not(.dice-btn):not(.del-btn):not(.home-info) {
+:root[data-look="lantern"] #sendBtn,
+:root[data-look="lantern"] button:not(.ghost):not(.danger):not(.char-item):not(.icon-btn):not(.dice-btn):not(.del-btn):not(.home-info):not(.home-open):not(.set-card):not(.wz-pill):not(.wz-route):not(.fav-star):not(.call-round) {
   background: var(--color-ink); color: var(--color-paper); border-radius: var(--radius-field);
 }
-:root[data-look="lantern"] button:not(.ghost):not(.char-item):not(.icon-btn):not(.dice-btn):not(.del-btn):not(.home-info):hover {
+:root[data-look="lantern"] #sendBtn:hover,
+:root[data-look="lantern"] button:not(.ghost):not(.danger):not(.char-item):not(.icon-btn):not(.dice-btn):not(.del-btn):not(.home-info):not(.home-open):not(.set-card):not(.wz-pill):not(.wz-route):not(.fav-star):not(.call-round):hover {
   background: var(--color-ink-2);
 }
 :root[data-look="lantern"] button:not(.ghost):disabled {

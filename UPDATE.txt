@@ -1,3 +1,17 @@
+Miso Chat 1.8.3 update (from 1.8.2)
+
+This release aligns all four web themes with the product page, fixes CSP-blocked look loading on initial paint, and updates the Plexiglass screenshots. Existing installs keep their data and settings.
+
+New in 1.8.3
+- Plexiglass now supports both dark and light modes, translucent frosted chrome, crisp select carets, high-contrast primary buttons, and the chat bubble opacity slider.
+- External look-init.js replaces the CSP-blocked inline head script across all pages so themes load before first paint with no flash.
+- Moonlit and Lantern button specificity, radii, tracking and glow values match the product page.
+- Updated Plexiglass desktop and phone screenshots in docs/screenshots/.
+
+Back up first. Copy the install folder, including .env and data/, before you extract this zip over it. The zip leaves .env, data/ and the character folders alone.
+
+The terminal client is 1.8.3. Run client/miso_remote.py from this zip.
+
 Miso Chat 1.8.2 update (from 1.8.1)
 
 This release hardens uploads, backups and admin routes while making SQLite, chat streaming, quenching and the browser pages faster. Existing installs keep their data and settings.

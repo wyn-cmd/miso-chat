@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="/static/tokens.css">
   <link rel="stylesheet" href="/static/base.css">
   <link id="uiTheme" rel="stylesheet" href="/static/redesign.css">
-  <script>try{var rpUi=localStorage.getItem("rp_ui"),rpLook=["classic","moon","lantern","plexiglass","dusk"].indexOf(rpUi)<0?"moon":rpUi;if(rpLook==="dusk")rpLook="plexiglass";if(rpLook==="classic"){document.getElementById("uiTheme").disabled=true;for(const h of ["/static/tokens.css","/static/base.css"]){const l=document.querySelector('link[href="'+h+'"]');if(l)l.disabled=true;}}if(rpLook==="moon"||rpLook==="lantern"||rpLook==="plexiglass"){document.documentElement.dataset.look=rpLook;document.write('<link id="lookSheet" rel="stylesheet" href="/static/'+rpLook+'.css">')}}catch(e){}</script>
+  <script src="/static/look-init.js"></script>
   <link rel="stylesheet" href="/static/call.css">
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
@@ -323,7 +323,7 @@
          <button id="rollBtn" class="ghost chat-action" type="button" title="Roll: the model adds a random event to the scene">Roll</button>
         <button id="undoBtn" class="ghost chat-action" type="button">Undo</button>
         <button id="selectBtn" class="ghost chat-action" type="button" aria-pressed="false" title="Pick several messages to delete">Select</button>
-        <button id="plexiMoreBtn" class="ghost chat-action" type="button" title="More actions" aria-haspopup="true" aria-controls="plexiSheet" aria-expanded="false" hidden>&#8943;</button>
+        <button id="plexiMoreBtn" class="ghost chat-action" type="button" title="More actions" aria-haspopup="true" aria-controls="plexiSheet" aria-expanded="false">&#8943;</button>
       </div>
       <div id="budgetAlert" class="budget-alert" role="status" hidden>
         <span id="budgetAlertText"></span>

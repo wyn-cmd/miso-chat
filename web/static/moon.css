@@ -8,10 +8,10 @@
 :root[data-look="moon"] {
   --font-display: "Instrument Sans", system-ui, sans-serif;
   --display-weight: 600;
-  --tracking-display: -0.018em;
+  --tracking-display: -0.02em;
   --grain: 0;
-  --radius-card: 12px;
-  --radius-field: 8px;
+  --radius-card: 14px;
+  --radius-field: 10px;
   --shadow-card: none;
   --color-error: #f08a8a;
   color-scheme: dark;
@@ -38,10 +38,12 @@
 
 /* The primary action is the page's ink turned into a pill: a white pill with a dark label in the dark look, the
    reverse in the light one. Secondary and ghost controls keep their outlines from redesign.css. */
-:root[data-look="moon"] button:not(.ghost):not(.char-item):not(.icon-btn):not(.dice-btn):not(.del-btn) {
+:root[data-look="moon"] #sendBtn,
+:root[data-look="moon"] button:not(.ghost):not(.danger):not(.char-item):not(.icon-btn):not(.dice-btn):not(.del-btn):not(.home-info):not(.home-open):not(.set-card):not(.wz-pill):not(.wz-route):not(.fav-star):not(.call-round) {
   background: var(--color-ink); color: var(--color-paper);
 }
-:root[data-look="moon"] button:not(.ghost):not(.char-item):not(.icon-btn):not(.dice-btn):not(.del-btn):hover {
+:root[data-look="moon"] #sendBtn:hover,
+:root[data-look="moon"] button:not(.ghost):not(.danger):not(.char-item):not(.icon-btn):not(.dice-btn):not(.del-btn):not(.home-info):not(.home-open):not(.set-card):not(.wz-pill):not(.wz-route):not(.fav-star):not(.call-round):hover {
   background: var(--color-ink-2);
 }
 :root[data-look="moon"] button:not(.ghost):disabled {
