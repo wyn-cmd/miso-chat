@@ -15,7 +15,8 @@ const UI_LANTERN = "lantern";
 const UI_PLEXIGLASS = "plexiglass";
 // The sheet each look adds over redesign.css. Hyacinth switches redesign.css off instead.
 const LOOK_SHEETS = { moon: "/static/moon.css", lantern: "/static/lantern.css", plexiglass: "/static/plexiglass.css" };
-const ACCENT_DEFAULT_PLEXIGLASS = "#9fe6ff";
+const ACCENT_DEFAULT_PLEXIGLASS = "#6fc8ff";
+const ACCENT_DEFAULT_PLEXIGLASS_LIGHT = "#2f9fd8";
 const ACCENT_DEFAULT_LANTERN = "#e9b25a";
 const ACCENT_DEFAULT_CLASSIC = "#4cc4ff";
 const ACCENT_DEFAULT_MOON = "#8fd3cc";
@@ -48,7 +49,7 @@ function accentDefault() {
   const look = uiThemeName();
   if (look === UI_CLASSIC) return ACCENT_DEFAULT_CLASSIC;
   if (look === UI_LANTERN) return ACCENT_DEFAULT_LANTERN;
-  if (look === UI_PLEXIGLASS) return ACCENT_DEFAULT_PLEXIGLASS;
+  if (look === UI_PLEXIGLASS) return document.documentElement.dataset.theme === "light" ? ACCENT_DEFAULT_PLEXIGLASS_LIGHT : ACCENT_DEFAULT_PLEXIGLASS;
   return ACCENT_DEFAULT_MOON;
 }
 
@@ -93,7 +94,7 @@ function applyUi(name) {
     sheet.disabled = !href;
   }
   try { localStorage.setItem(UI_KEY, look); } catch (e) { /* private mode */ }
-  // Re-run the theme so Plexiglass can hold its light token set and every other look gets the saved mode back.
+  // Re-run the theme so meta theme-color and toggle icons match the newly chosen look.
   applyTheme(savedTheme());
   const pick = document.getElementById("accentPick");
   if (pick && !savedAccent()) pick.value = accentDefault();
@@ -175,10 +176,7 @@ function savedAccent() {
 }
 
 function applyTheme(theme) {
-  const mode = theme === "light" ? "light" : "dark";
-  // Plexiglass is a light look: keep the light token set in both modes so its near-white glass and light blue
-  // orbs do not turn dark under a saved dark-mode preference.
-  const light = mode === "light" || uiThemeName() === UI_PLEXIGLASS;
+  const light = theme === "light";
   document.documentElement.dataset.theme = light ? "light" : "dark";
   applyMetaTheme();
   for (const b of document.querySelectorAll("#themeBtn")) {
@@ -187,6 +185,8 @@ function applyTheme(theme) {
     b.title = label;
     b.innerHTML = light ? MOON_ICON : SUN_ICON;   // static markup, never model output
   }
+  const pick = document.getElementById("accentPick");
+  if (pick && !savedAccent()) pick.value = accentDefault();
 }
 
 // Icon shape is per account, but it is also cached so theme-init.js can set it before the first paint.

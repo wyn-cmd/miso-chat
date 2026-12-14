@@ -2,6 +2,31 @@
 
 Notable changes to Miso Chat, newest first. Version numbers follow MAJOR.MINOR.PATCH. The current version is in `VERSION`.
 
+## 1.8.3 - 2026-12-14
+
+This release aligns the web interface themes with the product page, fixes CSP-blocked look loading on initial paint, and updates the Plexiglass screenshots.
+
+### Added
+- External look-init.js loader script in all HTML pages so the saved theme stylesheet loads synchronously under script-src 'self'.
+- Dark midnight mode and four-orb radial backdrop for the Plexiglass theme alongside its bright light mode.
+- Support for the Chat bubble opacity slider in Plexiglass chat bubbles.
+
+### Changed
+- Plexiglass top bar, sidebar and composer now use translucent frosted glass over the ambient background instead of solid fills, with custom dropdown carets preserved on selects and high-contrast primary action pills.
+- Moonlit radii and display tracking now match the product page, and Lantern light-mode lamp glow intensity is balanced to match.
+- Refreshed the six Plexiglass desktop and phone screenshots in docs/screenshots/.
+
+### Removed
+- Inline look-loader script blocks in the HTML heads that were blocked by the server CSP.
+- Forced light-mode lock on Plexiglass in theme-init.js and common.js.
+
+### Fixed
+- Primary button selector specificity in moon.css, lantern.css and plexiglass.css so buttons on /login, #sendBtn, icon buttons, and character cards style consistently.
+- Muddy nested blur on Settings panels and missing focus rings on Plexiglass form inputs.
+
+### Known issues
+- The 1.8.2 known issues still apply.
+
 ## 1.8.2 - 2026-12-11
 
 This release hardens uploads, backups and admin routes while making SQLite, streaming chat, quenching and the browser pages faster.
