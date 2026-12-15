@@ -174,6 +174,8 @@ def build(ctx):
             private_groups.set_notes(st.data_dir, user["id"], gid, _group_notes(body), item["members"])
         except private_groups.GroupError as err:
             raise HTTPException(400, str(err))
+        # A member who left takes its mood, bond with the user and bonds with the others with it.
+        st.store.drop_group_state(user["id"], gid, keep=set(item["members"]))
         _drop_slot(st, user, gid)
         return {"id": gid, "name": item["name"]}
 
@@ -185,6 +187,7 @@ def build(ctx):
             private_groups.delete(st.data_dir, user["id"], gid)
         except private_groups.GroupError as err:
             raise HTTPException(400, str(err))
+        st.store.drop_group_state(user["id"], gid)
         _drop_slot(st, user, gid)
         return {"ok": True}
 

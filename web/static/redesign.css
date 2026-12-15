@@ -207,6 +207,7 @@ header::after { content: ""; position: absolute; inset: 0; pointer-events: none;
 .set-panel .sheet-row:last-child { border-bottom: 0; padding-bottom: 0; }
 .set-panel .metric { margin: var(--space-md) 0; }
 .set-panel .metric + .metric { margin-top: var(--space-sm); }
+.group-member { margin: var(--space-md) 0; }
 /* one recipe per role: a filled band for import and export, a hairline for lists, a rule for the palace */
 .export-box { background: var(--color-paper-3); border: 0; border-radius: var(--radius-card); box-shadow: none; }
 .tag-panel, .sandbox-list, .tree { background: transparent; border: 0; border-radius: var(--radius-card); box-shadow: inset 0 0 0 1px var(--color-rule); }

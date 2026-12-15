@@ -5,12 +5,14 @@ import time
 from charname import display_for
 from fastapi import APIRouter, HTTPException, Request
 from starlette.concurrency import run_in_threadpool
-from web import attitude, branches, checkins, memgraph, mood, relationship
+from web import attitude, bonds, branches, checkins, memgraph, mood, relationship
 
 from web.app import (
     _attitude_view,
     _csrf,
     _dream_view,
+    _group_key,
+    _load_bonds,
     _label,
     _mood_view,
     _offscreen_fire,
@@ -171,6 +173,34 @@ def build(ctx):
         st.store.attitude_save(user["id"], name, attitude.to_row(state))
         rel = relationship.labels(os.path.join(st.char_root, name))
         return _attitude_view(st.store.get_setting("attitude_enabled") == "1", state, rel)
+
+    # What a group's members feel, as shown on the settings page, with each member's mood and bond with the user in this group,
+    # and each member's side of its bonds with the others. Read only, and a member with no group row yet shows its solo values.
+    @router.get("/api/group-bonds")
+    def group_bonds_view(request: Request, character: str):
+        user = require(request)
+        name, is_group = _resolve_profile(st, character, user)
+        if not is_group:
+            raise HTTPException(400, "Only group chats have member bonds.")
+        engine = _slot(st, user, name, True).engine
+        now = time.time()
+        mood_on = st.store.get_setting("mood_enabled") == "1"
+        att_on = st.store.get_setting("attitude_enabled") == "1"
+        rels_on = st.store.get_setting("group_relations_enabled") == "1"
+        labels = {m: display_for(m) for m in engine.group_members}
+        members = []
+        for m in engine.group_members:
+            key = _group_key(name, m)
+            m_row = st.store.mood_get(user["id"], key) or st.store.mood_get(user["id"], m)
+            a_row = st.store.attitude_get(user["id"], key) or st.store.attitude_get(user["id"], m)
+            members.append({"name": labels[m],
+                            "mood": _mood_view(mood_on, mood.advance(mood.load(m_row, now), now)),
+                            "attitude": _attitude_view(att_on, attitude.load(a_row))})
+        rels = _load_bonds(st, user["id"], name)
+        pairs = [{"from": labels[a], "to": labels[b], "warmth": round(s["warmth"]), "warmth_label": bonds.warmth_label(s["warmth"]),
+                  "trust": round(s["trust"]), "trust_label": bonds.trust_label(s["trust"]), "note": s["note"]}
+                 for (a, b), s in sorted(rels.items()) if a in labels and b in labels]
+        return {"relations_enabled": rels_on, "members": members, "pairs": pairs}
 
     # A character's mood as the settings page shows it. Read only: the state is moved to now, but not saved.
     @router.get("/api/character-state")

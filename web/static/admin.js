@@ -164,6 +164,8 @@ async function loadSettings() {
   $("s_event_memory_enabled").checked = s.event_memory_enabled === "1";
   $("s_memory_policy_enabled").checked = s.memory_policy_enabled === "1";
   $("s_offscreen_enabled").checked = s.offscreen_enabled === "1";
+  $("s_group_relations_enabled").checked = s.group_relations_enabled === "1";
+  $("s_group_voice_enabled").checked = s.group_voice_enabled === "1";
   $("s_credits_auto_accept").checked = s.credits_auto_accept === "1";
   $("s_dream_daily_cap").value = s.dream_daily_cap;
   $("s_offscreen_daily_cap").value = s.offscreen_daily_cap;
@@ -217,6 +219,8 @@ $("settingsForm").addEventListener("submit", async (ev) => {
       event_memory_enabled: $("s_event_memory_enabled").checked,
       memory_policy_enabled: $("s_memory_policy_enabled").checked,
       offscreen_enabled: $("s_offscreen_enabled").checked,
+      group_relations_enabled: $("s_group_relations_enabled").checked,
+      group_voice_enabled: $("s_group_voice_enabled").checked,
       credits_auto_accept: $("s_credits_auto_accept").checked,
       dream_daily_cap: parseInt($("s_dream_daily_cap").value, 10),
       offscreen_daily_cap: parseInt($("s_offscreen_daily_cap").value, 10),

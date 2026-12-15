@@ -28,6 +28,20 @@ function setSidebar(open) {
 // mobile width uses the drawer; wider screens keep the sidebar beside the chat
 function mobileNav() { return window.matchMedia("(max-width: 760px)").matches; }
 
+// Defines each name as a stub that loads the feature's script on first call, then calls the real function the
+// script declares under the same name. Once the script has run, its declaration replaces the stub.
+function lazyFeature(file, names) {
+  for (const name of names) {
+    const stub = function (...args) {
+      return loadScript("/static/" + file).then(() => {
+        if (window[name] === stub) throw new Error(tr("Could not load {name}.", { name: file }));
+        return window[name](...args);
+      });
+    };
+    window[name] = stub;
+  }
+}
+
 function closeSidebar() { if (mobileNav()) setSidebar(false); }
 
 // chat font is chosen per browser: sans-serif, Merriweather (serif) or monospace
@@ -125,13 +139,17 @@ function colourLine(box, speaker) {
   box.classList.add("coloured");
 }
 
+// Browsers with relative colours get the text colours from style.css, so the script below only runs without them.
+const cssContrast = CSS.supports("color", "color(from red srgb-linear r g b)");
+
 // --speaker-text / --chip read the raw colour (the solid name badge). --speaker-text2 / --chip2 read the
 // washed background the bubble actually has in bubble mode, so pale tints get black text in the light theme.
 function paintSpeaker(box, hex) {
-  const text = readableText(hex);
-  const wash = readableText(washedSpeaker(hex), 0.2);
   box.dataset.speakerHex = hex;
   box.style.setProperty("--speaker", hex);
+  if (cssContrast) return;   // style.css works the text colours out from --speaker
+  const text = readableText(hex);
+  const wash = readableText(washedSpeaker(hex), 0.2);
   box.style.setProperty("--speaker-text", text);
   // translucent chip for code inside a coloured bubble: darkens on light colours, lightens on dark ones
   box.style.setProperty("--chip", text === "#111010" ? "rgba(0,0,0,.14)" : "rgba(255,255,255,.16)");
@@ -147,6 +165,7 @@ function repaintColouredLines() {
   }
 }
 (function watchBubbleLook() {
+  if (cssContrast) return;
   let queued = false;
   new MutationObserver(() => {
     if (queued) return;
@@ -1707,7 +1726,7 @@ async function pickCharacter(name) {
   themeMusic.set("char:" + name, musicByName.get(name) || null);
   closeSidebar();
   showMemory(false);
-  showBible(false);   // a bible open for the last chat is closed when another character opens
+  $("bibleSection").hidden = true;   // a bible open for the last chat is closed when another character opens
   $("chatErr").textContent = "";
   $("log").classList.toggle("novel", isNovelName(name));   // a novel's replies are drawn as prose
   refreshStory().catch(() => {});
@@ -2098,6 +2117,7 @@ async function streamTurn(path, body, who) {  setBusy(true);
           const nowIso = new Date().toISOString();
           const hasIndices = typeof data.history_len === "number" && data.replies.every((r) => typeof r.idx === "number");
           if (hasIndices && typeof data.user_idx === "number") {
+            // Attach saved index and edit/branch buttons to the user's optimistic message bubble.
             const mine = [...$("log").querySelectorAll(".line.mine")].pop();
             if (mine && !mine.dataset.idx) {
               mine.dataset.idx = String(data.user_idx);
@@ -2124,6 +2144,7 @@ async function streamTurn(path, body, who) {  setBusy(true);
           }
           if (data.selector_note) addLine("", data.selector_note, "note");
           if (hasIndices) {
+            // Update turn tools and context marker in place instead of wiping and re-fetching the whole chat.
             const variantCount = Math.max(1, data.variants || 1);
             const variantIndex = Math.min(variantCount, (data.variant || 0) + 1);
             const synthetic = [
@@ -2672,114 +2693,8 @@ $("memBack").addEventListener("click", () => showMemory(false));
 $("memSave").addEventListener("click", saveMemory);
 $("memRefresh").addEventListener("click", refreshMemory);
 
-// The story bible: a wiki page of this chat, built from every memory plus the first and last 30 messages.
-// Characters met, places visited, items acquired, open questions and key events, with an overview on top.
-// With the account switch on it is rebuilt after every dream; otherwise the reader rebuilds it by hand.
-let bibleFor = null;
-
-const BIBLE_HEADINGS = {
-  characters_met: "Characters met",
-  places_visited: "Places visited",
-  items_acquired: "Items acquired",
-  open_questions: "Open questions",
-  key_events: "Key events",
-};
-
-function showBible(on) {
-  $("bibleSection").hidden = !on;
-  $("chatSection").hidden = on;
-}
-
-function renderBible(data) {
-  $("bibleAuto").checked = !!data.on;
-  showBibleNote(data);
-  $("bibleErr").textContent = "";
-  const body = $("bibleBody");
-  body.textContent = "";
-  const bible = data.bible;
-  if (!bible) {
-    $("bibleMeta").textContent = "";
-    body.appendChild(el("p", tr("Nothing written yet. Regenerate to build the bible from everything remembered so far."), "muted"));
-    return;
-  }
-  const when = bible.when ? MISO_I18N.date(bible.when) : "";
-  $("bibleMeta").textContent = when ? tr("Written {when} for {n} messages", { when: when, n: bible.history }) : "";
-  const groups = [];
-  if (bible.overview) groups.push([tr("Overview"), el("p", bible.overview, "bible-overview")]);
-  for (const [key, title] of Object.entries(BIBLE_HEADINGS)) {
-    const items = bible[key] || [];
-    if (items.length) {
-      const list = el("ul", null, "bible-list");
-      for (const item of items) list.appendChild(el("li", item));
-      groups.push([tr(title), list]);
-    }
-  }
-  if (!groups.length) {
-    body.appendChild(el("p", tr("The last generation found nothing worth listing yet."), "muted"));
-    return;
-  }
-  for (const [title, content] of groups) {
-    const part = el("div", null, "bible-part");
-    part.append(el("h2", title, "bible-head"), content);
-    body.appendChild(part);
-  }
-}
-
-function showBibleNote(data) {
-  if (data.on && data.dream_on) {
-    $("bibleAutoNote").textContent = tr("On. The bible is rebuilt after every dream of this character, from what it tidied plus everything else remembered.");
-  } else if (data.on) {
-    $("bibleAutoNote").textContent = tr("On. No dreams are scheduled for this character, so rebuild the bible by hand when you want it fresh.");
-  } else {
-    $("bibleAutoNote").textContent = tr("Autobuild after dreams is off. Rebuild the bible by hand here whenever you like.");
-  }
-}
-
-async function openStoryBible() {
-  if (busy || !current) return;
-  const who = current;
-  $("chatErr").textContent = "";
-  $("bibleErr").textContent = "";
-  try {
-    const data = await api("GET", "/api/story-bible?character=" + encodeURIComponent(who));
-    bibleFor = who;
-    renderBible(data);
-    showBible(true);
-  } catch (err) {
-    $("chatErr").textContent = err.message;
-  }
-}
-
-$("bibleBack").addEventListener("click", () => showBible(false));
-
-$("bibleRegen").addEventListener("click", async () => {
-  if (!bibleFor || busy) return;
-  $("bibleErr").textContent = "";
-  $("bibleMsg").textContent = tr("Reading every memory plus the first and last 30 messages...");
-  $("bibleRegen").disabled = true;
-  try {
-    renderBible(await api("POST", "/api/story-bible/regenerate", { character: bibleFor }));
-    $("bibleMsg").textContent = tr("Written.");
-  } catch (err) {
-    $("bibleErr").textContent = err.message;
-    $("bibleMsg").textContent = "";
-  } finally {
-    $("bibleRegen").disabled = false;
-  }
-});
-
-$("bibleAuto").addEventListener("change", async (e) => {
-  if (!bibleFor) return;
-  try {
-    await api("POST", "/api/settings", { story_bible: e.target.checked });
-    renderBible(await api("GET", "/api/story-bible?character=" + encodeURIComponent(bibleFor)));
-    $("bibleMsg").textContent = tr("Saved.");
-  } catch (err) {
-    $("bibleErr").textContent = err.message;
-    e.target.checked = !e.target.checked;
-  }
-});
-
+// The story bible and document import live in bible.js, which loads on first use.
+lazyFeature("bible.js", ["openStoryBible", "openDocImport"]);
 // The character's icon and name above the chat open the story bible, like their name on a message.
 $("chatIcon").title = tr("Open the story bible");
 $("chatTitle").title = tr("Open the story bible");
@@ -2788,333 +2703,10 @@ $("chatTitle").addEventListener("click", openStoryBible);
 $("bibleDocBtn").addEventListener("click", openDocImport);
 $("docBtnMem").addEventListener("click", openDocImport);
 
-// Document import: a backstory, novel excerpt or setting document is read once and what it may be worth
-// remembering is proposed. Memory Palace entries and memory-bank facts are shown for review; nothing
-// enters memory until it is picked here.
-let docFor = null;
-let docMined = null;
 
-function openDocImport() {
-  if (!current) return;
-  docFor = current;
-  docMined = null;
-  $("docFile").value = "";
-  $("docImportBtn").disabled = true;
-  $("docResults").textContent = "";
-  $("docMsg").textContent = "";
-  $("docSaveMsg").textContent = "";
-  $("docSave").disabled = true;
-  if (!$("docImportDlg").open) $("docImportDlg").showModal();
-}
-
-$("docFile").addEventListener("change", () => {
-  $("docImportBtn").disabled = !$("docFile").files.length;
-});
-
-async function docMine() {
-  const file = $("docFile").files[0];
-  if (!file || busy) return;
-  $("docMsg").textContent = tr("Reading...");
-  $("docImportBtn").disabled = true;
-  $("docResults").textContent = "";
-  $("docSave").disabled = true;
-  try {
-    const r = await fetch("/api/memory/import-doc?character=" + encodeURIComponent(docFor), {
-      method: "POST",
-      headers: { "X-Requested-With": "roleplay", "Content-Type": "application/octet-stream",
-                 "x-filename": encodeURIComponent(file.name) },
-      credentials: "same-origin",
-      body: await file.arrayBuffer(),
-    });
-    if (!r.ok) {
-      let data = {};
-      try { data = await r.json(); } catch (e) { /* no body */ }
-      throw apiError(r.status, data);
-    }
-    docMined = await r.json();
-    renderDocCandidates();
-    $("docMsg").textContent = tr("Pick what to keep, then save.");
-  } catch (err) {
-    $("docMsg").textContent = err.message;
-  } finally {
-    $("docImportBtn").disabled = false;
-  }
-}
-
-function renderDocCandidates() {
-  const body = $("docResults");
-  body.textContent = "";
-  const mined = docMined || {};
-  const entries = Array.isArray(mined.palace) ? mined.palace : [];
-  const facts = Array.isArray(mined.facts) ? mined.facts : [];
-  if (!entries.length && !facts.length) {
-    body.appendChild(el("p", tr("Nothing worth keeping was found in this document."), "muted"));
-    return;
-  }
-  if (entries.length) {
-    const box = el("div", null, "doc-group");
-    box.appendChild(el("h3", tr("Mind Palace entries"), "doc-head"));
-    entries.forEach((entry, i) => {
-      const row = el("label", null, "doc-candidate");
-      const pick = el("input");
-      pick.type = "checkbox"; pick.checked = true; pick.dataset.kind = "palace"; pick.dataset.index = String(i);
-      row.appendChild(pick);
-      row.appendChild(el("span", entry.title || tr("Untitled"), "doc-title"));
-      if (entry.keys && entry.keys.length) row.appendChild(el("span", "(" + entry.keys.join(", ") + ")", "muted"));
-      row.appendChild(el("span", " " + (entry.content || ""), "doc-text"));
-      box.appendChild(row);
-    });
-    body.appendChild(box);
-  }
-  if (facts.length) {
-    const box = el("div", null, "doc-group");
-    box.appendChild(el("h3", tr("Memory facts"), "doc-head"));
-    facts.forEach((fact, i) => {
-      const row = el("label", null, "doc-candidate");
-      const pick = el("input");
-      pick.type = "checkbox"; pick.checked = true; pick.dataset.kind = "facts"; pick.dataset.index = String(i);
-      row.appendChild(pick);
-      row.appendChild(el("span", "[" + fact.section + "]", "doc-section"));
-      row.appendChild(el("span", " " + (fact.text || ""), "doc-text"));
-      box.appendChild(row);
-    });
-    body.appendChild(box);
-  }
-  $("docSave").disabled = false;
-}
-
-$("docImportBtn").addEventListener("click", docMine);
-
-$("docSave").addEventListener("click", async () => {
-  if (!docMined || busy) return;
-  const entries = [], facts = [];
-  for (const pick of $("docResults").querySelectorAll("input[data-kind]")) {
-    if (!pick.checked) continue;
-    const item = (docMined[pick.dataset.kind] || [])[Number(pick.dataset.index)];
-    if (!item) continue;
-    if (pick.dataset.kind === "palace") entries.push(item); else facts.push(item);
-  }
-  if (!entries.length && !facts.length) {
-    $("docSaveMsg").textContent = tr("Nothing picked.");
-    return;
-  }
-  $("docSaveMsg").textContent = tr("Saving...");
-  try {
-    const data = await api("POST", "/api/memory/import-doc/apply", { character: docFor, entries: entries, facts: facts });
-    // the chat sessions were dropped on the server, so the next reply reads the new memory
-    $("docSaveMsg").textContent = tr("Saved: {p} palace entries and {f} facts.", { p: data.palace_added, f: data.facts_added });
-    $("docSave").disabled = true;
-  } catch (err) {
-    $("docSaveMsg").textContent = err.message;
-  }
-});
-
-$("docCancel").addEventListener("click", () => $("docImportDlg").close());
-
-// Scheduled check-ins: a character's own schedule, set in Settings, Check-in. Off by default.
-// The page shows the time in the reader's own time zone, which is the one saved with the schedule.
-let ciFor = null;   // the character whose check-in settings are open
-
-async function openCheckin() {
-  if (busy || !current) return;
-  const who = current;
-  $("ciMsg").textContent = "";
-  try {
-    const data = await api("GET", "/api/checkins?character=" + encodeURIComponent(who));
-    ciFor = who;
-    $("ciEnabled").checked = data.enabled;
-    $("ciEvery").value = String(data.every_days || 1);
-    const modeVal = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(String(data.mode || "")) : String(data.mode || "").replace(/"/g, "");
-    const modeRadio = document.querySelector('input[name="ciMode"][value="' + modeVal + '"]');
-    if (modeRadio) modeRadio.checked = true;
-    $("ciAt").value = data.at;
-    $("ciStart").value = data.start;
-    $("ciEnd").value = data.end;
-    showCheckinNote(data);
-  } catch (err) {
-    $("ciMsg").textContent = err.message;
-  }
-}
-
-function showCheckinNote(data) {
-  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const every = Number(data.every_days) || 1;
-  if (!data.enabled) {
-    $("ciNote").textContent = tr("Off. {name} will not message you on its own.", { name: ciFor || tr("This character") });
-  } else if (data.next) {
-    $("ciNote").textContent = tr("Today's check-in is set for {next} ({zone}). It is skipped if the server is not running then.", { next: data.next, zone: zone });
-  } else if (every === 1) {
-    $("ciNote").textContent = tr("On. Once a day, in {zone}. It is skipped if the server is not running at the chosen time.", { zone: zone });
-  } else {
-    $("ciNote").textContent = tr("On. Once every {n} days, in {zone}. It is skipped if the server is not running at the chosen time.", { n: every, zone: zone });
-  }
-}
-
+// Check-ins, dreaming and the relationship admin controls live in panels.js, which loads on first use.
+lazyFeature("panels.js", ["openCheckin", "openDreams", "openDreamBubbles", "openAttitude", "saveMoodAdmin", "saveAttitudeAdmin"]);
 $("checkinCard").addEventListener("click", openCheckin);
-
-// Autonomous dreaming: the quiet hours for this character, saved with the browser's time zone.
-let dreamFor = null;
-let dreamItems = [];
-
-function showDreamLast(data) {
-  $("dreamServerNote").hidden = data.server_on;
-  const every = Math.max(Number(data.every_days) || 1, Number(data.floor_days) || 1);
-  $("dreamEverySelect").value = String(data.every_days || 1);
-  $("dreamEvery").textContent = every === 1 ? tr("A dream can run each night.") : tr("A dream runs at most once every {n} days.", { n: every });
-  const last = data.last;
-  if (!last) {
-    dreamItems = [];
-    $("dreamBubblesBtn").disabled = true;
-    $("dreamLast").textContent = tr("No dream yet.");
-    return;
-  }
-  dreamItems = Array.isArray(last.items) && last.items.length
-    ? last.items
-    : (last.note ? [{ kind: "NOTE", text: last.note }] : []);
-  $("dreamBubblesBtn").disabled = !dreamItems.length;
-  const when = last.when ? MISO_I18N.date(last.when) : "";
-  const events = last.events ? tr(", {events} events recorded, {evolved} changes noted", { events: last.events, evolved: last.evolved || 0 }) : "";
-  $("dreamLast").textContent = tr("Last dream {when}: {note} ({added} added, {updated} updated, {removed} removed, {dropped} palace entries dropped{events}).", {
-    when: when,
-    note: last.note || tr("nothing needed tidying"),
-    added: last.added,
-    updated: last.updated,
-    removed: last.removed,
-    dropped: last.dropped,
-    events: events,
-  });
-}
-
-// The last dream's work as bubbles: one per memory change, palace drop, event, change of outlook or note. A bubble
-// shows a short label and no more than a line of text; clicking it opens the full line.
-const DREAM_KIND_LABELS = {
-  ADD: "Learned",
-  UPDATE: "Corrected",
-  REMOVE: "Forgot",
-  LINK: "Linked",
-  DROP: "Dropped",
-  EVENT: "Happened",
-  EVOLVE: "Changed",
-  NOTE: "Noted",
-};
-
-function dreamKindLabel(kind) {
-  return tr(DREAM_KIND_LABELS[String(kind || "").toUpperCase()] || "Noted");
-}
-
-function dreamLine(text) {
-  return String(text || "").replace(/^\[[^\]]+\]\s*/, "").replace(/\s+/g, " ").trim();
-}
-
-function dreamShort(text) {
-  const line = dreamLine(text);
-  return line.length > 18 ? line.slice(0, 18) + "…" : line;
-}
-
-function scatterDreamBubbles() {
-  const field = $("dreamBubbleField");
-  const bubbles = Array.from(field.querySelectorAll(".dream-bubble"));
-  if (!bubbles.length) return;
-  const fw = field.clientWidth, fh = field.clientHeight;
-  const sizes = bubbles.map((b) => ({ b, bw: b.offsetWidth, bh: b.offsetHeight }));
-  const maxW = Math.max(...sizes.map((s) => s.bw), 1);
-  const cols = Math.max(1, Math.floor(fw / (maxW + 8)));
-  const rows = Math.max(1, Math.ceil(bubbles.length / cols));
-  const cw = fw / cols, ch = fh / rows;
-  sizes.forEach(({ b, bw, bh }, i) => {
-    const x = (i % cols) * cw + Math.max(0, cw - bw - 4) * Math.random();
-    const y = Math.floor(i / cols) * ch + Math.max(0, ch - bh - 4) * Math.random();
-    b.style.left = Math.max(3, Math.min(fw - bw - 3, x)) + "px";
-    b.style.top = Math.max(3, Math.min(fh - bh - 3, y)) + "px";
-  });
-}
-
-function openDreamBubbles() {
-  if (!dreamItems.length) return;
-  const field = $("dreamBubbleField");
-  field.textContent = "";
-  for (const item of dreamItems) {
-    const kind = String(item.kind || "NOTE").toUpperCase();
-    const text = String(item.text || "");
-    const bubble = el("button", null, "dream-bubble");
-    bubble.type = "button";
-    bubble.dataset.kind = kind;
-    bubble.dataset.text = text;
-    bubble.append(el("span", dreamKindLabel(kind), "dream-bubble-kind"), el("span", dreamShort(text), "dream-bubble-text"));
-    bubble.setAttribute("aria-label", dreamKindLabel(kind) + ": " + dreamLine(text));
-    field.appendChild(bubble);
-  }
-  if (!$("dreamBubblesDlg").open) $("dreamBubblesDlg").showModal();
-  requestAnimationFrame(scatterDreamBubbles);
-}
-
-function showDreamItem(kind, text) {
-  $("dreamItemKind").textContent = dreamKindLabel(kind);
-  $("dreamItemText").textContent = dreamLine(text);
-  if (!$("dreamItemDlg").open) $("dreamItemDlg").showModal();
-}
-
-let dreamDrag = null;
-
-$("dreamBubbleField").addEventListener("pointerdown", (e) => {
-  const bubble = e.target.closest(".dream-bubble");
-  if (!bubble) return;
-  const rect = bubble.getBoundingClientRect();
-  dreamDrag = { bubble, id: e.pointerId, dx: e.clientX - rect.left, dy: e.clientY - rect.top, x: e.clientX, y: e.clientY, moved: false };
-  bubble.setPointerCapture(e.pointerId);
-  bubble.classList.add("dragging");
-  e.preventDefault();
-});
-
-$("dreamBubbleField").addEventListener("pointermove", (e) => {
-  if (!dreamDrag || e.pointerId !== dreamDrag.id) return;
-  const field = $("dreamBubbleField");
-  const fr = field.getBoundingClientRect(), br = dreamDrag.bubble.getBoundingClientRect();
-  let x = e.clientX - fr.left - dreamDrag.dx;
-  let y = e.clientY - fr.top - dreamDrag.dy;
-  x = Math.max(3, Math.min(fr.width - br.width - 3, x));
-  y = Math.max(3, Math.min(fr.height - br.height - 3, y));
-  dreamDrag.bubble.style.left = x + "px";
-  dreamDrag.bubble.style.top = y + "px";
-  if (Math.abs(e.clientX - dreamDrag.x) > 4 || Math.abs(e.clientY - dreamDrag.y) > 4) dreamDrag.moved = true;
-});
-
-function endDreamDrag(open) {
-  if (!dreamDrag) return;
-  const d = dreamDrag;
-  dreamDrag = null;
-  d.bubble.classList.remove("dragging");
-  if (open && !d.moved) showDreamItem(d.bubble.dataset.kind, d.bubble.dataset.text);
-}
-
-$("dreamBubbleField").addEventListener("pointerup", (e) => {
-  if (dreamDrag && e.pointerId === dreamDrag.id) endDreamDrag(true);
-});
-$("dreamBubbleField").addEventListener("pointercancel", () => endDreamDrag(false));
-$("dreamBubbleField").addEventListener("keydown", (e) => {
-  const bubble = e.target.closest(".dream-bubble");
-  if (!bubble || (e.key !== "Enter" && e.key !== " ")) return;
-  e.preventDefault();
-  showDreamItem(bubble.dataset.kind, bubble.dataset.text);
-});
-
-async function openDreams() {
-  if (busy || !current) return;
-  const who = current;
-  $("dreamMsg").textContent = "";
-  dreamItems = [];
-  $("dreamBubblesBtn").disabled = true;
-  try {
-    const data = await api("GET", "/api/dreams?character=" + encodeURIComponent(who));
-    dreamFor = who;
-    $("dreamEnabled").checked = data.enabled;
-    $("dreamStart").value = data.start;
-    $("dreamEnd").value = data.end;
-    showDreamLast(data);
-  } catch (err) {
-    $("dreamMsg").textContent = err.message;
-  }
-}
 
 // One bar built on the fly, for the lists that have no fixed ids: a label, a note, and a fill from 0 to 1.
 function metricRow(label, share, note) {
@@ -3211,18 +2803,113 @@ function showAttitude(a) {
   }
 }
 
-// The mood values sit in the Character panel, and the relationship keeps its own card. Both are for characters
-// only; a group has neither.
+// One labelled bar for the group panel, built the way the solo metrics are, for a member whose ids are not fixed.
+function groupMetric(label, value, band, warn) {
+  const pct = Math.max(0, Math.min(100, Number(value) || 0));
+  const box = document.createElement("div");
+  box.className = "metric" + (warn ? " low" : "");
+  const head = document.createElement("div");
+  head.className = "metric-head";
+  const name = document.createElement("span");
+  name.textContent = tr(label);
+  const val = document.createElement("span");
+  val.className = "muted";
+  val.textContent = tr("{value} of 100", { value: value }) + (band ? " (" + tr(band) + ")" : "");
+  head.append(name, val);
+  const track = document.createElement("div");
+  track.className = "bar-track";
+  const fill = document.createElement("div");
+  fill.className = "bar-fill";
+  fill.style.width = pct + "%";
+  track.append(fill);
+  box.append(head, track);
+  return box;
+}
+
+// A group's members: each one's mood and bond with you, then the bonds between members, as the server reads them.
+function showGroupBonds(data) {
+  const box = $("groupMembers");
+  box.replaceChildren();
+  for (const m of data.members) {
+    const card = document.createElement("div");
+    card.className = "group-member";
+    const head = document.createElement("div");
+    head.className = "sheet-row";
+    const who = document.createElement("span");
+    who.textContent = m.name;
+    const note = document.createElement("span");
+    note.className = "muted";
+    const bits = [];
+    if (m.mood.enabled) bits.push(tr(m.mood.emotion));
+    if (m.attitude.enabled) bits.push(tr(m.attitude.level));
+    note.textContent = bits.join(" · ");
+    head.append(who, note);
+    card.append(head);
+    if (m.mood.enabled) {
+      card.append(groupMetric("Energy", m.mood.energy, m.mood.energy_band, m.mood.energy_band === "low"));
+      card.append(groupMetric("Affinity", m.mood.affinity, m.mood.affinity_band, false));
+    }
+    if (m.attitude.enabled) {
+      card.append(groupMetric("Affection", m.attitude.affection, null, false));
+      card.append(groupMetric("Trust", m.attitude.trust, null, m.attitude.trust < 25));
+    }
+    box.append(card);
+  }
+  const pairs = $("groupPairs");
+  pairs.replaceChildren();
+  $("groupPairsBox").hidden = !data.relations_enabled;
+  if (!data.relations_enabled) return;
+  if (!data.pairs.length) {
+    const none = document.createElement("p");
+    none.className = "muted";
+    none.textContent = tr("No bonds have formed between the members yet.");
+    pairs.append(none);
+    return;
+  }
+  for (const p of data.pairs) {
+    const row = document.createElement("div");
+    row.className = "sheet-row";
+    const names = document.createElement("span");
+    names.textContent = p.from + " → " + p.to;
+    const feel = document.createElement("span");
+    feel.className = "muted";
+    feel.textContent = tr(p.warmth_label) + ", " + tr(p.trust_label) + (p.note ? " · " + p.note : "");
+    row.append(names, feel);
+    pairs.append(row);
+  }
+}
+
+async function refreshGroupBonds(who) {
+  let data = null;
+  try {
+    data = await api("GET", "/api/group-bonds?character=" + encodeURIComponent(who));
+  } catch (err) {
+    data = null;
+  }
+  if (current !== who) return;
+  const first = data && data.members[0];
+  const on = !!data && (data.relations_enabled || (first && (first.mood.enabled || first.attitude.enabled)));
+  $("groupBonds").hidden = !on;
+  $("attitudeCard").hidden = !on;
+  if (!on) return;
+  $("attitudeNote").textContent = tr("Member moods and bonds");
+  showGroupBonds(data);
+}
+
+// The mood values sit in the Character panel, and the relationship keeps its own card. A character has both on the
+// card; a group shows each member's own mood and bonds in the same panel.
 async function refreshStateCards() {
   // The mood block and the relationship block start hidden in the page and show only when the server says the
   // feature is on, so a switched-off feature shows nothing. The Relationship card holds both and shows when
-  // either is on. A group, or no open character, hides everything.
+  // either is on. With no open character everything is hidden.
   refreshRetention();
   const solo = !!current && soloNames.includes(current);
+  $("groupBonds").hidden = true;
   if (!solo) {
     $("moodBox").hidden = true;
     $("attBox").hidden = true;
     $("attitudeCard").hidden = true;
+    if (current && groupNames.has(current)) await refreshGroupBonds(current);
     return;
   }
   const who = current;
@@ -3248,103 +2935,13 @@ async function refreshStateCards() {
   if (!attOn) $("attitudeNote").textContent = tr("Mood, affection and trust");
 }
 
-// The relationship with the user: affection, trust and the level. Read only, except for admins.
-async function openAttitude() {
-  if (busy || !current) return;
-  $("attitudeMsg").textContent = "";
-  try {
-    const a = await api("GET", "/api/character-attitude?character=" + encodeURIComponent(current));
-    showAttitude(a);
-  } catch (err) {
-    $("attitudeMsg").textContent = err.message;
-  }
-}
-
-// An admin setting the scores by hand. The server checks the admin flag again, so a non-admin call is refused.
-async function saveAttitudeAdmin() {
-  if (!current || !(me && me.is_admin)) return;
-  $("attMsg").textContent = "";
-  try {
-    const a = await api("POST", "/api/character-attitude", {
-      character: current,
-      affection: Number($("attAffectionInput").value),
-      trust: Number($("attTrustInput").value),
-    });
-    showAttitude(a);
-    setMarried(current, !!(a.enabled && a.level === "married"));
-    $("attMsg").textContent = tr("Saved.");
-  } catch (err) {
-    $("attMsg").textContent = err.message;
-  }
-}
-
-// An admin setting the mood by hand. An empty emotion lets the numbers decide it.
-async function saveMoodAdmin() {
-  if (!current || !(me && me.is_admin)) return;
-  $("moodMsg").textContent = "";
-  try {
-    const m = await api("POST", "/api/character-state", {
-      character: current,
-      energy: Number($("moodEnergyInput").value),
-      affinity: Number($("moodAffinityInput").value),
-      emotion: $("moodEmotion").value || null,
-    });
-    showMood(m);
-    $("moodEmotion").value = "";
-    $("moodMsg").textContent = tr("Saved.");
-  } catch (err) {
-    $("moodMsg").textContent = err.message;
-  }
-}
-
 $("attitudeCard").addEventListener("click", openAttitude);
 $("moodAdminSave").addEventListener("click", saveMoodAdmin);
 $("attAdminSave").addEventListener("click", saveAttitudeAdmin);
 for (const id of ["moodEnergyInput", "moodAffinityInput", "attAffectionInput", "attTrustInput"]) {
   $(id).addEventListener("input", () => { $(id + "Val").textContent = $(id).value; });
 }
-$("dreamSave").addEventListener("click", async () => {
-  if (!dreamFor || busy) return;
-  $("dreamMsg").textContent = "";
-  try {
-    const data = await api("POST", "/api/dreams", {
-      character: dreamFor,
-      enabled: $("dreamEnabled").checked,
-      every_days: Number($("dreamEverySelect").value),
-      start: $("dreamStart").value,
-      end: $("dreamEnd").value,
-      tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    });
-    showDreamLast(data);
-    $("dreamMsg").textContent = tr("Saved.");
-  } catch (err) {
-    $("dreamMsg").textContent = err.message;
-  }
-});
 $("dreamBubblesBtn").addEventListener("click", openDreamBubbles);
-$("dreamBubblesClose").addEventListener("click", () => $("dreamBubblesDlg").close());
-$("dreamItemClose").addEventListener("click", () => $("dreamItemDlg").close());
-$("ciSave").addEventListener("click", async () => {
-  if (!ciFor || busy) return;
-  $("ciMsg").textContent = "";
-  const mode = document.querySelector('input[name="ciMode"]:checked').value;
-  try {
-    const data = await api("POST", "/api/checkins", {
-      character: ciFor,
-      enabled: $("ciEnabled").checked,
-      every_days: Number($("ciEvery").value),
-      mode,
-      at: $("ciAt").value,
-      start: $("ciStart").value,
-      end: $("ciEnd").value,
-      tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    });
-    showCheckinNote(data);
-    $("ciMsg").textContent = tr("Saved.");
-  } catch (err) {
-    $("ciMsg").textContent = err.message;
-  }
-});
 
 let lastUnreadPoll = Date.now();
 init();
@@ -3424,7 +3021,7 @@ document.addEventListener("visibilitychange", () => {
   }
   function openPanel(name, back) {
     show(name, back);
-    if (name === "worlds") return refreshWorldCache().catch(() => {});
+    if (name === "worlds") return loadScript("/static/worlds.js").then(refreshWorldCache).catch(() => {});
     if (name === "memory") { openPinned(); refreshRetention(); }
     if (name === "dreams") openDreams();
     if (name === "offscreen") loadOffscreen();
@@ -3496,9 +3093,10 @@ document.addEventListener("visibilitychange", () => {
 })();
 
 // Phone composer: one line high by default, growing to about two and a half lines as the text wraps, then scrolling.
-// Desktop keeps its fixed box. The height is worked out again on input, after a send empties the box, and when the text
-// size, font or screen size changes.
+// Desktop keeps its fixed box. Browsers with CSS field-sizing grow the box in style.css; this script is the fallback for the
+// rest. The height is worked out again on input, after a send empties the box, and when the text size, font or screen size changes.
 (function growComposer() {
+  if (CSS.supports("field-sizing", "content")) return;
   const phone = window.matchMedia("(max-width: 760px)");
   const box = document.getElementById("msg");
   const form = document.getElementById("chatForm");
@@ -3660,12 +3258,6 @@ document.addEventListener("visibilitychange", () => {
     if (e.key !== "Escape" || sheet.hidden || document.querySelector("dialog[open]")) return;
     close(true);
   });
-  function syncLook() {
-    more.hidden = !plexi();
-    if (!plexi()) close(false);
-  }
-  new MutationObserver(syncLook).observe(root, { attributes: true, attributeFilter: ["data-look"] });
-  syncLook();
 })();
 
 // ---- Private group chats: an account's own groups of solo characters, with a note for each member.
@@ -3824,237 +3416,11 @@ function fillWorldSelect(sel, selected) {
 
 async function refreshWorldCache() {
   worldCache = await api("GET", "/api/worlds");
-  renderWorldEditor();
+  if (window.renderWorldEditor) renderWorldEditor();   // the editor exists once worlds.js has loaded
 }
 
-// ---- Worlds (settings panel)
-const WORLD_SECTIONS = ["locations", "magic", "rules", "civilisations", "factions", "technology", "other"];
-let worldEditing = null;   // the world ID being edited; null while a new one is made
-
-function renderWorldEditor() {
-  const pick = $("worldPick");
-  pick.textContent = "";
-  pick.appendChild(new Option(tr("New world"), ""));
-  for (const w of worldCache.worlds) pick.appendChild(new Option(w.name, w.id));
-  pick.value = worldEditing || "";
-  const def = $("worldDefault");
-  def.textContent = "";
-  def.appendChild(new Option("None", ""));
-  for (const w of worldCache.worlds) def.appendChild(new Option(w.name, w.id));
-  def.value = worldCache.default || "";
-}
-
-function openWorld(id) {
-  worldEditing = id || null;
-  const item = id ? worldCache.worlds.find((w) => w.id === id) : null;
-  $("worldName").value = item ? item.name : "";
-  $("worldSummary").value = item ? item.summary : "";
-  for (const key of WORLD_SECTIONS) $("world_" + key).value = item ? (item.sections[key] || []).join("\n") : "";
-  $("worldDelete").hidden = !item;
-  $("worldEditor").hidden = false;
-  $("worldMsg").textContent = "";
-  renderWorldEditor();
-  updateWorldCounters();
-}
-
-// The token limits, the same numbers as web/worlds.py (ENTRY_TOKENS, SECTION_TOKENS). The server refuses an over-limit
-// save; this only shows the count while the user types.
-const WORLD_ENTRY_TOKENS = 300;
-const WORLD_SECTION_TOKENS = { locations: 1500, magic: 1500, rules: 1500, civilisations: 1500, factions: 1500, technology: 1500, other: 1500 };
-const WORLD_TITLES = { locations: "Locations", magic: "Magic systems", rules: "Rules", civilisations: "Civilisations", factions: "Factions", technology: "Technology", other: "Other details" };
-const WORLD_SUMMARY_TOKENS = 250;
-
-// The same estimate as worlds.estimate_tokens: about four characters a token, counted in characters, not UTF-16 units.
-function worldTokens(text) {
-  return Math.ceil(Array.from(text).length / 4);
-}
-
-// Each line is one entry, stored the way web/worlds.py normalise_entry stores it: whitespace squeezed, the [NEW] tag and
-// a leading bullet dropped. A number is kept.
-function worldEntry(s) {
-  return s.split(/\s+/).filter(Boolean).join(" ").replace(/\s*\[new\]/gi, "").replace(/^[-*•]\s+/, "").trim();
-}
-
-function worldEntries(text) {
-  return text.split("\n").map(worldEntry).filter(Boolean);
-}
-
-// The summary is one entry, so it shows its count under its own box.
-function updateSummaryCounter() {
-  const list = $("worldSummary_entries");
-  const cost = worldTokens(worldEntries($("worldSummary").value).join(" "));
-  list.textContent = "";
-  const li = document.createElement("li");
-  li.classList.toggle("over", cost > WORLD_SUMMARY_TOKENS);
-  const label = document.createElement("span");
-  label.textContent = tr("Summary");
-  const count = document.createElement("span");
-  count.textContent = `${cost} / ${WORLD_SUMMARY_TOKENS}`;
-  li.append(label, count);
-  list.appendChild(li);
-}
-
-// Each entry shows its own count under its box, and the section totals sit at the foot beside the save button.
-function updateWorldCounters() {
-  updateSummaryCounter();
-  const totals = $("worldTotals");
-  totals.textContent = "";
-  for (const key of WORLD_SECTIONS) {
-    const entries = worldEntries($("world_" + key).value);
-    const list = $("world_" + key + "_entries");
-    list.textContent = "";
-    list.hidden = entries.length === 0;
-    let total = 0;
-    entries.forEach((text, i) => {
-      const cost = worldTokens(text);
-      total += cost;
-      const li = document.createElement("li");
-      li.classList.toggle("over", cost > WORLD_ENTRY_TOKENS);
-      const label = document.createElement("span");
-      const head = Array.from(text).slice(0, 36).join("");
-      label.textContent = `${i + 1}. ${head}${Array.from(text).length > 36 ? "..." : ""}`;
-      const count = document.createElement("span");
-      count.textContent = `${cost} / ${WORLD_ENTRY_TOKENS}`;
-      li.append(label, count);
-      list.appendChild(li);
-    });
-    const limit = WORLD_SECTION_TOKENS[key];
-    const part = document.createElement("span");
-    part.classList.toggle("over", total > limit);
-    part.textContent = tr("{section} {total} / {limit}", { section: tr(WORLD_TITLES[key]), total: total, limit: limit });
-    totals.appendChild(part);
-  }
-}
-
-for (const key of WORLD_SECTIONS) $("world_" + key).addEventListener("input", updateWorldCounters);
-$("worldSummary").addEventListener("input", updateSummaryCounter);
-
-async function saveWorld() {
-  $("worldMsg").textContent = "";
-  const sections = {};
-  for (const key of WORLD_SECTIONS) {
-    sections[key] = $("world_" + key).value.split("\n").map((s) => s.trim()).filter(Boolean);
-  }
-  const body = { name: $("worldName").value, summary: $("worldSummary").value, sections };
-  try {
-    const saved = worldEditing
-      ? await api("PUT", "/api/worlds/" + encodeURIComponent(worldEditing), body)
-      : await api("POST", "/api/worlds", body);
-    await refreshWorldCache();
-    openWorld(saved.id);
-    $("worldMsg").textContent = tr("Saved.");
-    if (current) await refreshStory();
-  } catch (err) {
-    $("worldMsg").textContent = err.message;
-  }
-}
-
-async function deleteWorld() {
-  if (!worldEditing) return;
-  if (!confirm(tr("Delete this world? Novels that used it fall back to the account default."))) return;
-  try {
-    await api("DELETE", "/api/worlds/" + encodeURIComponent(worldEditing));
-    worldEditing = null;
-    $("worldEditor").hidden = true;
-    await refreshWorldCache();
-    if (current) await refreshStory();
-  } catch (err) {
-    $("worldMsg").textContent = err.message;
-  }
-}
-
-async function saveDefaultWorld() {
-  try {
-    const data = await api("POST", "/api/worlds/default", { world: $("worldDefault").value || null });
-    worldCache.default = data.default;
-    $("worldDefaultMsg").textContent = tr("Saved.");
-    if (current) await refreshStory();
-  } catch (err) {
-    $("worldDefaultMsg").textContent = err.message;
-  }
-}
-
-// ---- Scenarios (settings panel): the account's opening messages, and how a new chat gets one.
-let scenarioCache = { scenarios: [], mode: "off", fixed: null };
-let scenarioEditing = null;   // the scenario ID being edited; null while a new one is made
-
-async function refreshScenarioCache() {
-  scenarioCache = await api("GET", "/api/scenarios");
-  renderScenarioEditor();
-}
-
-function renderScenarioEditor() {
-  const pick = $("scenarioPick");
-  pick.replaceChildren(new Option(tr("New scenario"), ""));
-  for (const s of scenarioCache.scenarios) pick.appendChild(new Option(s.name, s.id));
-  pick.value = scenarioEditing || "";
-  $("scenarioDelete").hidden = !scenarioEditing;
-
-  $("scenarioMode").value = scenarioCache.mode;
-  const fixed = $("scenarioFixed");
-  fixed.replaceChildren();
-  for (const s of scenarioCache.scenarios) fixed.appendChild(new Option(s.name, s.id));
-  if (scenarioCache.fixed) fixed.value = scenarioCache.fixed;
-  $("scenarioFixedRow").hidden = scenarioCache.mode !== "fixed";
-}
-
-function openScenario(id) {
-  scenarioEditing = id || null;
-  const item = id ? scenarioCache.scenarios.find((s) => s.id === id) : null;
-  $("scenarioName").value = item ? item.name : "";
-  $("scenarioText").value = item ? item.text : "";
-  $("scenarioEditor").hidden = false;
-  $("scenarioMsg").textContent = "";
-  renderScenarioEditor();
-}
-
-async function saveScenario() {
-  $("scenarioMsg").textContent = "";
-  const body = { name: $("scenarioName").value, text: $("scenarioText").value };
-  try {
-    const saved = scenarioEditing
-      ? await api("PUT", "/api/scenarios/" + encodeURIComponent(scenarioEditing), body)
-      : await api("POST", "/api/scenarios", body);
-    await refreshScenarioCache();
-    openScenario(saved.id);
-    $("scenarioMsg").textContent = tr("Saved.");
-  } catch (err) {
-    $("scenarioMsg").textContent = err.message;
-  }
-}
-
-async function deleteScenario() {
-  if (!scenarioEditing) return;
-  if (!confirm(tr("Delete this scenario? A new chat that used it will stop offering an opening."))) return;
-  try {
-    await api("DELETE", "/api/scenarios/" + encodeURIComponent(scenarioEditing));
-    scenarioEditing = null;
-    $("scenarioEditor").hidden = true;
-    await refreshScenarioCache();
-  } catch (err) {
-    $("scenarioMsg").textContent = err.message;
-  }
-}
-
-async function saveScenarioMode() {
-  $("scenarioModeMsg").textContent = "";
-  const mode = $("scenarioMode").value;
-  const fixed = mode === "fixed" ? ($("scenarioFixed").value || null) : null;
-  if (mode === "fixed" && !fixed) {
-    $("scenarioModeMsg").textContent = tr("Pick a scenario for new chats.");
-    return;
-  }
-  try {
-    const data = await api("POST", "/api/scenarios/mode", { mode, fixed });
-    scenarioCache.mode = data.mode;
-    scenarioCache.fixed = data.fixed;
-    renderScenarioEditor();
-    $("scenarioModeMsg").textContent = tr("Saved.");
-  } catch (err) {
-    $("scenarioModeMsg").textContent = err.message;
-  }
-}
-
+// The worlds and scenarios editors live in worlds.js, which loads on first use.
+lazyFeature("worlds.js", ["openWorld", "refreshScenarioCache"]);
 // ---- Story panel: the world a chat uses, and its narrative tensions (Character settings).
 async function refreshStory() {
   const name = current;
@@ -4177,17 +3543,6 @@ function renderOffscreen(data) {
 document.querySelector('.set-card[data-panel="scenarios"]').addEventListener("click", () => {
   refreshScenarioCache().catch(() => {});   // the Scenarios panel always shows the account's current library
 });
-$("newScenarioBtn").addEventListener("click", () => openScenario(null));
-$("scenarioPick").addEventListener("change", (e) => openScenario(e.target.value || null));
-$("scenarioSave").addEventListener("click", saveScenario);
-$("scenarioDelete").addEventListener("click", deleteScenario);
-$("scenarioMode").addEventListener("change", (e) => { $("scenarioFixedRow").hidden = e.target.value !== "fixed"; });
-$("scenarioModeSave").addEventListener("click", saveScenarioMode);
-$("newWorldBtn").addEventListener("click", () => openWorld(null));
-$("worldPick").addEventListener("change", (e) => openWorld(e.target.value || null));
-$("worldSave").addEventListener("click", saveWorld);
-$("worldDelete").addEventListener("click", deleteWorld);
-$("worldDefaultSave").addEventListener("click", saveDefaultWorld);
 $("storyWorld").addEventListener("change", async (e) => {
   try {
     await api("POST", "/api/chat-world", { character: current, world: e.target.value });

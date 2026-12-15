@@ -14,6 +14,7 @@
 # Thinking is off by default. DeepSeek's chat endpoint is thinking-ON by default, so "off" is sent
 # explicitly as {"thinking": {"type": "disabled"}}.
 import atexit
+import datetime
 import json
 import os
 import queue
@@ -1387,13 +1388,114 @@ class MultiClient:
         return self.gemini, model
 
 
+# ---------------------------------------------------------------- Gemini quota (429) memory
+# A Gemini model that answers 429 is left out of every chain until its quota comes back, so the next turn goes straight
+# to the next model instead of failing on the same one first. A daily limit lasts until midnight Pacific, when Google
+# resets it. Any other 429 (the per-minute limits) lasts for the retry delay the error names, or a minute.
+GEMINI_RPM_BLOCK = 60
+GEMINI_RPM_BLOCK_MAX = 900
+_QUOTA_LOCK = threading.Lock()
+_QUOTA_UNTIL = {}   # bare Gemini model id -> time it may be tried again
+
+
+def is_quota_error(err):
+    code = getattr(err, "code", None)
+    status = str(getattr(err, "status", "") or "")
+    text = str(err)
+    return code == 429 or status == "RESOURCE_EXHAUSTED" or "RESOURCE_EXHAUSTED" in text or text.lstrip().startswith("429")
+
+
+def next_quota_reset(now=None):
+    # The next midnight in Pacific time, as a timestamp.
+    now = now if now is not None else time.time()
+    try:
+        from zoneinfo import ZoneInfo
+        pacific = ZoneInfo("America/Los_Angeles")
+    except Exception:
+        # No tz database on this machine, so a fixed UTC-8 is at most an hour off in summer.
+        pacific = datetime.timezone(datetime.timedelta(hours=-8))
+    local = datetime.datetime.fromtimestamp(now, pacific)
+    tomorrow = (local + datetime.timedelta(days=1)).date()
+    return datetime.datetime.combine(tomorrow, datetime.time(0, 0, 5), tzinfo=pacific).timestamp()
+
+
+def quota_block_until(err, now=None):
+    # When a model that raised this 429 may be tried again.
+    now = now if now is not None else time.time()
+    text = str(err)
+    if re.search(r"per.?day|daily", text, re.I):
+        return next_quota_reset(now)
+    found = re.search(r"retry.{0,20}?(\d+(?:\.\d+)?)\s*s", text, re.I)
+    wait = float(found.group(1)) + 1 if found else GEMINI_RPM_BLOCK
+    return now + min(max(wait, 1), GEMINI_RPM_BLOCK_MAX)
+
+
+def note_quota_error(model, err):
+    # Records the block when err is a 429. Returns True when it was.
+    if not model or not is_quota_error(err):
+        return False
+    until = quota_block_until(err)
+    with _QUOTA_LOCK:
+        _QUOTA_UNTIL[model] = max(until, _QUOTA_UNTIL.get(model, 0))
+    return True
+
+
+def quota_blocked_until(model):
+    # The time a blocked model comes back, or 0 when it is free to try.
+    with _QUOTA_LOCK:
+        until = _QUOTA_UNTIL.get(model, 0)
+        if until and until <= time.time():
+            _QUOTA_UNTIL.pop(model, None)
+            return 0
+        return until
+
+
+def quota_blocks():
+    # The models still blocked, mapping each model to the time it comes back.
+    now = time.time()
+    with _QUOTA_LOCK:
+        return {m: t for m, t in _QUOTA_UNTIL.items() if t > now}
+
+
+class _QuotaChat:
+    # A Gemini chat that notes a 429 against its model before the error goes on to the caller.
+    def __init__(self, chat, model):
+        self._chat = chat
+        self._model = model
+
+    def __getattr__(self, name):
+        return getattr(self._chat, name)
+
+    def send_message(self, *args, **kwargs):
+        try:
+            return self._chat.send_message(*args, **kwargs)
+        except Exception as err:
+            note_quota_error(self._model, err)
+            raise
+
+    def send_message_stream(self, *args, **kwargs):
+        try:
+            for chunk in self._chat.send_message_stream(*args, **kwargs):
+                yield chunk
+        except Exception as err:
+            note_quota_error(self._model, err)
+            raise
+
+
 class _MultiChats:
     def __init__(self, multi):
         self.multi = multi
 
     def create(self, model=None, history=None, config=None):
         client, bare = self.multi.route(model)
-        return client.chats.create(model=bare, history=history, config=config)
+        if client is not self.multi.gemini:
+            return client.chats.create(model=bare, history=history, config=config)
+        until = quota_blocked_until(bare)
+        if until:
+            # Raised before any request, so the caller moves to its next model without spending a call.
+            when = time.strftime("%H:%M", time.localtime(until))
+            raise BackendError(f"{bare} is out of Gemini quota until {when}")
+        return _QuotaChat(client.chats.create(model=bare, history=history, config=config), bare)
 
 
 class _MultiModels:

@@ -219,6 +219,59 @@ def affinity_prompt(context, history):
             "none means no change. Answer as {\"affinity\": \"<step>\"}.")
 
 
+# For group chats, how much the latest replies should move each member's regard for another member. The steps are the same
+# words the other decisions use, though a step here is worth less because a pair moves on every turn.
+BOND_VALUES = {"drop": -3.0, "none": 0.0, "small": 1.0, "medium": 2.0, "large": 3.0}
+BOND_TRUST_VALUES = {"drop": -2.0, "none": 0.0, "small": 0.6, "medium": 1.2, "large": 2.0}
+BOND_MESSAGES = 6
+
+
+def bond_history(entries, count, labels):
+    # The last messages as speaker and text lines, with each member under the name shown for it.
+    lines = []
+    for e in entries[-count:]:
+        who = ("User" if e.get("role") == "user" or e.get("speaker") == "user"
+               else labels.get(e.get("speaker"), e.get("speaker") or "Member"))
+        if e.get("text"):
+            lines.append(f"{who}: {clip(e['text'], DECISION_CLIP)}")
+    return "\n".join(lines)
+
+
+def bonds_prompt(members, history):
+    # members is a list of (name shown, one-line description). Each pair is judged on its own side, so two members can
+    # move apart, so one may warm to the other while the other stays cool.
+    cast = "\n".join(f"- {name}: {line}" if line else f"- {name}" for name, line in members)
+    return (f"--- Members of the group ---\n{cast}\n\n--- Recent messages ---\n{history}\n\n"
+            "Decide whether the latest replies moved how one member regards another member. Count only what members "
+            "said or did to each other, not what they said to the user. Read tone, sarcasm, teasing and subtext, not only "
+            "the words. Warmth is liking and ease with the other; trust is belief that the other is honest and reliable. "
+            "They are separate judgements. List only pairs that moved, each from the member whose regard changed to the "
+            "member it is about. Choose one step for each: " + ", ".join(STEPS) + ", where drop means lower and none means "
+            "no change. Answer as {\"pairs\": [{\"from\": \"<name>\", \"to\": \"<name>\", \"warmth\": \"<step>\", "
+            "\"trust\": \"<step>\"}]}, or {\"pairs\": []} when nothing moved.")
+
+
+def parse_bonds(text, labels):
+    # [{"a", "b", "warmth", "trust"}] with folders for the names, or None when the answer has no pairs list. Pairs that
+    # name an unknown member, or the same member twice, are skipped.
+    data = _object(text)
+    if not data or not isinstance(data.get("pairs"), list):
+        return None
+    by_name = {label.lower(): folder for folder, label in labels.items()}
+    found = []
+    for item in data["pairs"]:
+        if not isinstance(item, dict):
+            continue
+        a = by_name.get(str(item.get("from") or "").strip().lower())
+        b = by_name.get(str(item.get("to") or "").strip().lower())
+        warmth = str(item.get("warmth") or "none").strip().lower()
+        trust = str(item.get("trust") or "none").strip().lower()
+        if not a or not b or a == b or warmth not in BOND_VALUES or trust not in BOND_TRUST_VALUES:
+            continue
+        found.append({"a": a, "b": b, "warmth": BOND_VALUES[warmth], "trust": BOND_TRUST_VALUES[trust]})
+    return found
+
+
 def quote_spans(text):
     # (start, end, quoted text) for each quotation in a novel's prose.
     return [(m.start(), m.end(), m.group(1)) for m in QUOTE.finditer(text or "")]

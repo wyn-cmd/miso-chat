@@ -38,6 +38,8 @@ HASH_N = 2 ** 16         # scrypt cost for new hashes; about 64 MB per check
 # OpenSSL refuses scrypt above 32 MB unless told otherwise, and that refusal reads as a wrong password.
 SCRYPT_MAXMEM = 128 * 1024 * 1024
 ADMIN_NAME = "admin"
+# A group member's mood and attitude rows are stored under "<group>|<member folder>" in the solo tables.
+GROUP_KEY_SEP = "|"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -186,6 +188,17 @@ CREATE TABLE IF NOT EXISTS attitudes (
     last_fired TEXT NOT NULL DEFAULT '{}',
     PRIMARY KEY (user_id, character)
 );
+CREATE TABLE IF NOT EXISTS member_bonds (
+    user_id INTEGER NOT NULL,
+    grp TEXT NOT NULL,
+    a TEXT NOT NULL,
+    b TEXT NOT NULL,
+    warmth REAL NOT NULL DEFAULT 8,
+    trust REAL NOT NULL DEFAULT 15,
+    note TEXT NOT NULL DEFAULT '',
+    exchanges INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, grp, a, b)
+);
 CREATE TABLE IF NOT EXISTS backup_auth (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     verifier TEXT NOT NULL
@@ -232,6 +245,8 @@ DEFAULT_SETTINGS = {
     "attitude_enabled": "0",     # relationship with the user (affection, trust, five levels): 1 on, 0 off
     "event_memory_enabled": "0", # event memory graph, written by dreams and recalled into prompts: 1 on, 0 off
     "memory_policy_enabled": "0", # learned memory retention: score self-written memories by outcome, 1 on, 0 off
+    "group_relations_enabled": "0", # bonds between group members (warmth and trust for each ordered pair): 1 on, 0 off
+    "group_voice_enabled": "0",  # keeps group members distinct: each member's own recent lines, its own Mind Palace: 1 on, 0 off
     "offscreen_enabled": "0",    # off-screen life: a daily director writes what characters did between sessions, 1 on, 0 off
     "offscreen_daily_cap": "20", # most model calls the off-screen director may make across the server each day
     "writer_model": "",          # model for the profile and character-draft writers; empty = the fixed Gemini list (profiles.GEN_MODELS)
@@ -1076,6 +1091,7 @@ class Store:
         return {
             "moods": rows("SELECT * FROM moods WHERE user_id = ?"),
             "attitudes": rows("SELECT * FROM attitudes WHERE user_id = ?"),
+            "member_bonds": rows("SELECT * FROM member_bonds WHERE user_id = ?"),
             "dreams": rows("SELECT * FROM dreams WHERE user_id = ?"),
             "directors": rows("SELECT * FROM directors WHERE user_id = ?"),
             "usage_daily": rows("SELECT * FROM usage_daily WHERE user_id = ?"),
@@ -1101,6 +1117,31 @@ class Store:
         marks = ", ".join("?" for _ in self.ATTITUDE_FIELDS)
         self._run(f"INSERT OR REPLACE INTO attitudes (user_id, character, {cols}) VALUES (?, ?, {marks})",
                   (user_id, character, *(row[k] for k in self.ATTITUDE_FIELDS)))
+
+    # Removes what a group chat stored for an account, including its members' mood and attitude rows and the bonds between them.
+    # With keep (the folders of the members still in the group) only the rows of members who left are removed.
+    def drop_group_state(self, user_id, group, keep=None):
+        prefix = group + GROUP_KEY_SEP
+        for table in ("moods", "attitudes"):
+            rows = self._run(f"SELECT character FROM {table} WHERE user_id = ? AND substr(character, 1, ?) = ?",
+                             (user_id, len(prefix), prefix), fetch="all") or []
+            gone = [r["character"] for r in rows if keep is None or r["character"][len(prefix):] not in keep]
+            self._run_many([(f"DELETE FROM {table} WHERE user_id = ? AND character = ?", (user_id, c)) for c in gone])
+        rows = self._run("SELECT a, b FROM member_bonds WHERE user_id = ? AND grp = ?", (user_id, group), fetch="all") or []
+        gone = [r for r in rows if keep is None or r["a"] not in keep or r["b"] not in keep]
+        self._run_many([("DELETE FROM member_bonds WHERE user_id = ? AND grp = ? AND a = ? AND b = ?",
+                         (user_id, group, r["a"], r["b"])) for r in gone])
+
+    # Bonds between the members of one group chat, with one row per account, group and ordered pair of folders.
+    def bond_rows(self, user_id, group):
+        rows = self._run("SELECT a, b, warmth, trust, note, exchanges FROM member_bonds WHERE user_id = ? AND grp = ?",
+                         (user_id, group), fetch="all")
+        return rows or []
+
+    def bond_save(self, user_id, group, a, b, state):
+        self._run("INSERT OR REPLACE INTO member_bonds (user_id, grp, a, b, warmth, trust, note, exchanges) "
+                  "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                  (user_id, group, a, b, state["warmth"], state["trust"], state["note"], state["exchanges"]))
 
     # A stored value for a key that has no default (per-account state, such as the last budget alert sent).
     def get_state(self, key):
