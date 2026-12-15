@@ -2,6 +2,17 @@
 
 Notable changes to Miso Chat, newest first. Version numbers follow MAJOR.MINOR.PATCH. The current version is in `VERSION`.
 
+## 1.8.5 - 2026-12-15
+
+This release updates the GitHub Pages product site version and package examples to match the latest release, and bumps the server and terminal client to 1.8.5.
+
+### Changed
+- Updated the version badge and Debian and Fedora package install commands on docs/index.html to 1.8.5.
+- Bumped VERSION and client/miso_remote.py to 1.8.5.
+
+### Known issues
+- The 1.8.2 known issues still apply.
+
 ## 1.8.4 - 2026-12-15
 
 This release adds group chat member bonds and per-member voice isolation, tracks model quota cooldowns, splits lazy-loaded UI modules out of app.js, and refreshes the product page look previews.
