@@ -1,3 +1,15 @@
+Miso Chat 1.8.5 update (from 1.8.4)
+
+This release updates the product page version and package commands to 1.8.5 and bumps the server and terminal client in step. Existing installs keep their data and settings.
+
+New in 1.8.5
+- Product page docs/index.html updated to v1.8.5 for the header badge and package install commands.
+- Server VERSION and terminal client client/miso_remote.py bumped to 1.8.5.
+
+Back up first. Copy the install folder, including .env and data/, before you extract this zip over it. The zip leaves .env, data/ and the character folders alone.
+
+The terminal client is 1.8.5. Run client/miso_remote.py from this zip.
+
 Miso Chat 1.8.4 update (from 1.8.3)
 
 This release adds group chat member bonds and per-member voice isolation, tracks model quota cooldowns, splits lazy-loaded UI modules out of app.js, and refreshes the product page look previews. Existing installs keep their data and settings.
