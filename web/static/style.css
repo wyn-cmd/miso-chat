@@ -408,7 +408,12 @@ input.budget { width: 84px; margin-right: 4px; }
   .line { padding: 6px 8px; margin: 0 0 7px; }
   .stamp { font-size: 10px; }
   .composer { margin-top: 6px; gap: 6px; }
-  #msg { height: auto; font-size: var(--chat-size); line-height: 1.35; overflow-y: hidden; }   /* last rule for #msg; app.js sets the height */
+  #msg { height: auto; font-size: var(--chat-size); line-height: 1.35; overflow-y: hidden; }   /* last rule for #msg; app.js sets the height where field-sizing is missing */
+  @supports (field-sizing: content) {
+    /* one line when empty, growing to two and a half lines, then scrolling */
+    #msg { field-sizing: content; box-sizing: content-box; min-height: 1lh; max-height: 2.5lh; overflow-y: auto; }
+    #msg:placeholder-shown { height: 1lh; }
+  }
   #sendBtn { padding: 6px 10px; }
   .sidebar { padding: 4px 8px 12px; }
   .sidebar h2 { margin: 12px 4px 4px; }
@@ -832,6 +837,25 @@ main > section:has(> table) { overflow-x: auto; }
 :root:not([data-theme="light"]) .line:not(.note) { background: color-mix(in srgb, color-mix(in srgb, var(--theirs) 50%, #000) var(--bubble-alpha), transparent); }
 :root:not([data-theme="light"]) .line.mine:not(.note) { background: color-mix(in srgb, color-mix(in srgb, var(--mine) 50%, #000) var(--bubble-alpha), transparent); }
 :root:not([data-theme="light"]) .bubble-bubble .line.coloured { background: color-mix(in srgb, color-mix(in srgb, var(--speaker) 50%, #000) var(--bubble-alpha), transparent); }
+
+/* The "..." button that holds the chat bar's extra actions exists only in the Plexiglass look. */
+:root:not([data-look="plexiglass"]) #plexiMoreBtn { display: none; }
+
+/* Text colour on a coloured bubble, worked out here where relative colours are supported; app.js sets the same
+   variables in browsers without them. White below the luminance cut-off, near-black above it. --wash is the bubble as
+   it sits on the page (the dark theme mixes the colour with black first), so pale tints get dark text at the lower cut-off. */
+@supports (color: color(from red srgb-linear r g b)) {
+  .line.coloured {
+    --wash: color-mix(in srgb, var(--speaker) var(--bubble-alpha), var(--bg, #fff));
+    --speaker-text: color(from var(--speaker) srgb-linear clamp(.006, (.2126 * r + .7152 * g + .0722 * b - .3) * -100000, 1) clamp(.006, (.2126 * r + .7152 * g + .0722 * b - .3) * -100000, 1) clamp(.006, (.2126 * r + .7152 * g + .0722 * b - .3) * -100000, 1));
+    --chip: color(from var(--speaker) srgb-linear clamp(0, (.2126 * r + .7152 * g + .0722 * b - .3) * -100000, 1) clamp(0, (.2126 * r + .7152 * g + .0722 * b - .3) * -100000, 1) clamp(0, (.2126 * r + .7152 * g + .0722 * b - .3) * -100000, 1) / .15);
+    --speaker-text2: color(from var(--wash) srgb-linear clamp(.006, (.2126 * r + .7152 * g + .0722 * b - .2) * -100000, 1) clamp(.006, (.2126 * r + .7152 * g + .0722 * b - .2) * -100000, 1) clamp(.006, (.2126 * r + .7152 * g + .0722 * b - .2) * -100000, 1));
+    --chip2: color(from var(--wash) srgb-linear clamp(0, (.2126 * r + .7152 * g + .0722 * b - .2) * -100000, 1) clamp(0, (.2126 * r + .7152 * g + .0722 * b - .2) * -100000, 1) clamp(0, (.2126 * r + .7152 * g + .0722 * b - .2) * -100000, 1) / .15);
+  }
+  :root:not([data-theme="light"]) .line.coloured {
+    --wash: color-mix(in srgb, color-mix(in srgb, var(--speaker) 50%, #000) var(--bubble-alpha), var(--bg, #fff));
+  }
+}
 .line:not(.note) { box-shadow: 0 4px 12px rgba(0, 0, 0, .5); }
 
 /* Draft and Mind Palace boxes in the character editor. */

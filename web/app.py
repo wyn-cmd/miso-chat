@@ -40,9 +40,9 @@ from rp_core import Engine, MAX_REGENERATIONS, SOLO_WINDOW, GROUP_WINDOW, SOLO_T
 from charname import display_for, folder_for
 import sandbox
 import llm_backends
-from web import providers, editor, profiles, palace, palace_audit, palace_auto, branches, private_groups, secure, backup, user_personas, account_profiles, exporting, checkins, dreams, mood, attitude, novels, worlds, tensions, scenarios, offscreen, relationship, story_bible, music, vision, zodiac, decision
+from web import providers, editor, profiles, palace, palace_audit, palace_auto, branches, private_groups, secure, backup, user_personas, account_profiles, exporting, checkins, dreams, mood, attitude, novels, worlds, tensions, scenarios, offscreen, relationship, story_bible, music, vision, zodiac, decision, bonds
 import pytz
-from web.store import REMEMBER_SECONDS, Store, TIERS, TIER_MONTHLY_TOKENS, TIER_DAILY_TOKENS, TIER_WEEKLY_TOKENS, budget_days, ADMIN_NAME
+from web.store import GROUP_KEY_SEP, REMEMBER_SECONDS, Store, TIERS, TIER_MONTHLY_TOKENS, TIER_DAILY_TOKENS, TIER_WEEKLY_TOKENS, budget_days, ADMIN_NAME
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CHAR_ROOT = os.path.dirname(HERE)
@@ -1018,6 +1018,13 @@ def _dream_fire(st, uid, name):
     try:
         record = slot.engine.dream()
         calls = slot.engine.dream_calls
+        if record is not None and record.get("relations"):
+            # RELATION lines from a group's dream move the stored bonds between its members.
+            try:
+                rels = _load_bonds(st, uid, name)
+                _save_bonds(st, uid, name, rels, bonds.apply_dream(rels, record["relations"]))
+            except Exception as err:
+                log(f"bonds for {name} (user {uid}) not updated by the dream: {err}")
         if record is not None and st.store.get_pref(uid, "story_bible") == "1":
             # An account that keeps the story bible on gets it rebuilt from the memories the dream tidies.
             # Its calls go into the same dream cap, so no new server switch is needed.
@@ -1237,11 +1244,12 @@ def _has_birthday(st, name):
     return zodiac.folder_birthday(os.path.join(st.char_root, name)) is not None
 
 
-def _mood_settle(st, uid, name, text="", reply="", decided=None):
+def _mood_settle(st, uid, name, text="", reply="", decided=None, folder=None):
     # decided is the decision model's answers for this reply, if it ran; a missing affinity step keeps the keyword rules.
+    # folder is the character's own folder when name is a group member's stored key.
     now = time.time()
     state = mood.on_exchange(mood.load(st.store.mood_get(uid, name), now), now, _lite_allowance(st), text, reply,
-                             birthday=_has_birthday(st, name), decided=(decided or {}).get("affinity"))
+                             birthday=_has_birthday(st, folder or name), decided=(decided or {}).get("affinity"))
     # With relationships on, mood drifts a little toward the relationship's affection, one way only.
     if st.store.get_setting("attitude_enabled") == "1" and st.store.attitude_get(uid, name):
         state = mood.link_to(state, attitude.load(st.store.attitude_get(uid, name))["affection"])
@@ -1275,14 +1283,116 @@ def _att_start(st, uid, name, slot, text):
 
 
 # Applies the same message to the stored scores after a reply. It loads the row again, as _mood_settle does.
-def _att_settle(st, uid, name, text, reply="", decided=None):
+def _att_settle(st, uid, name, text, reply="", decided=None, folder=None):
     # decided is the decision model's answers for this reply, if it ran; without both steps the keyword rules decide.
-    trust_mult, affection_mult = _att_multipliers(st, name)
+    # folder is the character's own folder when name is a group member's stored key.
+    trust_mult, affection_mult = _att_multipliers(st, folder or name)
     state, _result = attitude.apply(attitude.load(st.store.attitude_get(uid, name)), text,
                                     affection_multiplier=affection_mult, trust_multiplier=trust_mult,
-                                    char_text=reply, birthday=_has_birthday(st, name),
+                                    char_text=reply, birthday=_has_birthday(st, folder or name),
                                     decided=(decided or {}).get("attitude"))
     st.store.attitude_save(uid, name, attitude.to_row(state))
+
+
+# ---- Group members. Each member has its own mood and its own bond with the user inside a group, stored under the key
+# "<group>|<member folder>" in the same tables a solo character uses, so a group never moves the member's solo state. The
+# first time a member is met in a group, its row starts from its solo row. Bonds between members sit in member_bonds.
+def _group_key(group, member):
+    return f"{group}{GROUP_KEY_SEP}{member}"
+
+
+def _group_seed(st, uid, group, member):
+    # Copies the member's solo mood and attitude into this group's rows when the group has none yet.
+    key = _group_key(group, member)
+    if not st.store.mood_get(uid, key):
+        solo = st.store.mood_get(uid, member)
+        if solo:
+            row = dict(solo)
+            row["streak"] = 0
+            st.store.mood_save(uid, key, row)
+    if not st.store.attitude_get(uid, key):
+        solo = st.store.attitude_get(uid, member)
+        if solo:
+            row = dict(solo)
+            row.update(exchanges=0, since_bond=0, last_fired="{}")
+            st.store.attitude_save(uid, key, row)
+
+
+# A proposal is a solo matter because in a group it would be taken by every member who replies.
+_PROPOSAL_WORDS = re.compile(r"\bmarry me\b|\bwill you marry\b", re.I)
+
+
+def _group_text(text):
+    return _PROPOSAL_WORDS.sub("", text or "")
+
+
+def _load_bonds(st, uid, group):
+    return {(r["a"], r["b"]): bonds.load(r) for r in st.store.bond_rows(uid, group)}
+
+
+def _save_bonds(st, uid, group, rels, pairs):
+    for a, b in pairs:
+        st.store.bond_save(uid, group, a, b, rels[(a, b)])
+
+
+# Before a group turn, each member's mood and relationship notes with the user, and the group's bonds, are put on the
+# engine, which sends them with the member's own block. Everything is cleared when its admin switch is off.
+def _group_start(st, uid, name, slot, processed):
+    eng = slot.engine
+    mood_on = st.store.get_setting("mood_enabled") == "1"
+    att_on = st.store.get_setting("attitude_enabled") == "1"
+    eng.member_palace_dirs = {m: os.path.join(st.data_dir, "users", str(uid), m) for m in eng.group_members}
+    now = time.time()
+    notes = {}
+    for member in eng.group_members:
+        if not (mood_on or att_on):
+            break
+        _group_seed(st, uid, name, member)
+        key = _group_key(name, member)
+        parts = []
+        if att_on:
+            trust_mult, affection_mult = _att_multipliers(st, member)
+            state, result = attitude.apply(attitude.load(st.store.attitude_get(uid, key)), _group_text(processed),
+                                           affection_multiplier=affection_mult, trust_multiplier=trust_mult,
+                                           birthday=_has_birthday(st, member))
+            parts.append(attitude.describe_notes(state, result))
+        if mood_on:
+            current = mood.advance(mood.load(st.store.mood_get(uid, key), now), now)
+            parts.append(mood.describe_current(current))
+        if parts:
+            notes[member] = "[Your own bond and mood with the user, as {}]\n".format(display_for(member)) + "\n".join(parts)
+    eng.member_state = notes
+    eng.bonds = _load_bonds(st, uid, name) if eng.bonds_on and len(eng.group_members) > 1 else {}
+
+
+# After a group reply, every member who spoke has the exchange counted for its own mood and bond with the user, and the
+# bonds between members move by what the members said about each other. The mood tick leaves these rows alone.
+def _group_settle(st, uid, name, slot, job):
+    eng = slot.engine
+    labels = eng._member_labels()
+    by_label = {label: folder for folder, label in labels.items()}
+    replies = [(by_label[sp], text) for sp, text in job["replies"] if sp in by_label]
+    mood_on = st.store.get_setting("mood_enabled") == "1"
+    att_on = st.store.get_setting("attitude_enabled") == "1"
+    for member in dict.fromkeys(m for m, _ in replies):
+        mine = "\n".join(t for m, t in replies if m == member)
+        key = _group_key(name, member)
+        _group_seed(st, uid, name, member)
+        if mood_on:
+            _mood_settle(st, uid, key, _group_text(job["processed"]), reply=mine, folder=member)
+        if att_on:
+            _att_settle(st, uid, key, _group_text(job["processed"]), reply=mine, folder=member)
+    if st.store.get_setting("group_relations_enabled") == "1" and len(labels) > 1:
+        rels = _load_bonds(st, uid, name)
+        moved = None
+        if eng.decision_active() and bonds.interacting(replies, labels):
+            # The admin's decision model reads tone, sarcasm and subtext, and when it is down, the keyword rules decide.
+            decided = eng.decide_bonds(labels)
+            if decided is not None:
+                moved = bonds.apply_decided(rels, decided)
+        if moved is None:
+            moved = bonds.apply_turn(rels, replies, labels)
+        _save_bonds(st, uid, name, rels, moved)
 
 
 # What the settings page gets for a character's relationship. Shared by the read and the admin edit.
@@ -1309,6 +1419,8 @@ def _mood_tick(st):
         return
     for row in st.store.mood_rows():
         uid, name = row["user_id"], row["character"]
+        if GROUP_KEY_SEP in name:
+            continue   # a member's mood inside a group: it is moved by the group's turns, and never reaches out alone
         now = time.time()
         loaded = mood.load(row, now)
         state = mood.advance(dict(loaded), now)
@@ -1644,7 +1756,7 @@ def _apply_chat_settings(st, user, name, engine):
 
 SWITCHES = ("memory_enabled", "palace_enabled", "episodes_enabled", "dreams_enabled", "mood_enabled", "attitude_enabled",
             "event_memory_enabled", "memory_policy_enabled", "dreams_in_novels", "offscreen_enabled", "credits_auto_accept",
-            "minigames_enabled")
+            "minigames_enabled", "group_relations_enabled", "group_voice_enabled")
 
 
 def _apply_switches(st, engine):
@@ -1654,6 +1766,9 @@ def _apply_switches(st, engine):
     engine.episodes_enabled = st.store.get_setting("episodes_enabled") == "1"
     engine.event_memory_enabled = st.store.get_setting("event_memory_enabled") == "1"
     engine.policy_enabled = st.store.get_setting("memory_policy_enabled") == "1"
+    engine.bonds_on = st.store.get_setting("group_relations_enabled") == "1"
+    engine.relations_dream = engine.bonds_on
+    engine.voice_on = st.store.get_setting("group_voice_enabled") == "1"
 
 
 MAX_SLOTS = 64
@@ -2155,7 +2270,7 @@ def _after_reply(st, user, name, slot, pending, job, prev=None):
         # Jobs on one chat run one after another. A job that is only queued behind the last one has nothing the next
         # message needs, unless it has steps to settle or the chat sends a cached prompt, so the gate opens at once.
         if prev is not None:
-            if not (job["mood"] or job["att"]) and not slot.engine.cache_anchored():
+            if not (job["mood"] or job["att"] or job.get("group")) and not slot.engine.cache_anchored():
                 pending.gate.set()
             prev.done.wait(timeout=SAVE_WAIT_SECONDS)
         with slot.lock:
@@ -2165,6 +2280,8 @@ def _after_reply(st, user, name, slot, pending, job, prev=None):
                 _mood_settle(st, user["id"], name, job["processed"], reply=job["reply"], decided=slot.engine.last_decisions)
             if job["att"]:
                 _att_settle(st, user["id"], name, job["processed"], reply=job["reply"], decided=slot.engine.last_decisions)
+            if job.get("group"):
+                _group_settle(st, user["id"], name, slot, job)
             live = lambda: _slot_is_live(st, slot)
             free = None if slot.engine.cache_anchored() else slot.lock
             if job["palace"]:
@@ -2240,6 +2357,10 @@ async def _run_turn(st, user, name, slot, message, regen=False, call=False, toda
                         _set_attitude_stable(slot, "")
                     elif not regen:
                         _att_start(st, user["id"], name, slot, processed)
+                    if not slot.engine.is_group:
+                        slot.engine.member_state, slot.engine.bonds = {}, {}
+                    elif not regen:
+                        _group_start(st, user["id"], name, slot, processed)
                     off_on = st.store.get_setting("offscreen_enabled") == "1" and not slot.engine.is_group
                     if not off_on:
                         _set_offscreen(slot, "")
@@ -2338,7 +2459,12 @@ async def _run_turn(st, user, name, slot, message, regen=False, call=False, toda
                 job = {"processed": processed, "reply": (result.replies[-1].text if result.replies else ""),
                        "mood": bool(mood_on and scored), "att": bool(att_on and scored),
                        "palace": pdir if palace_now else None, "memory": memory_now}
-                if job["mood"] or job["att"] or job["palace"] or job["memory"]:
+                grouped = bool(slot.engine.is_group and scored and (
+                    st.store.get_setting("mood_enabled") == "1" or st.store.get_setting("attitude_enabled") == "1"
+                    or st.store.get_setting("group_relations_enabled") == "1"))
+                job["group"] = grouped
+                job["replies"] = [(r.speaker, r.text) for r in result.replies] if grouped else []
+                if job["mood"] or job["att"] or job["group"] or job["palace"] or job["memory"]:
                     # One thread, started once the reply is sent, takes the chat's lock; the next message waits for its
                     # gate, which opens when the job lets go of the lock for a model call, or ends.
                     pending = _PendingSave()

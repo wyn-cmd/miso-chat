@@ -5,7 +5,8 @@
 
 /* ---- 1. Moonlit (default) ---- */
 :root,
-:root[data-look="moon"] {
+:root[data-look="moon"],
+.look-card[data-look="moon"] {
   color-scheme: dark;
   --font-display: "Instrument Sans", system-ui, -apple-system, sans-serif;
   --font-body: "Instrument Sans", system-ui, -apple-system, sans-serif;
@@ -33,9 +34,11 @@
   --card-border: 1px solid var(--rule);
   --backdrop: none;
   --page-bg: var(--paper);
+  --card-fill: var(--paper);
 }
 
-:root[data-look="moon"][data-theme="light"] {
+:root[data-look="moon"][data-theme="light"],
+:root[data-theme="light"] .look-card[data-look="moon"] {
   color-scheme: light;
   --paper: #eef2f6;
   --paper-2: #ffffff;
@@ -55,7 +58,8 @@
 }
 
 /* ---- 2. Lantern ---- */
-:root[data-look="lantern"] {
+:root[data-look="lantern"],
+.look-card[data-look="lantern"] {
   color-scheme: dark;
   --font-display: "Young Serif", Georgia, serif;
   --font-body: "Instrument Sans", system-ui, -apple-system, sans-serif;
@@ -85,9 +89,15 @@
     radial-gradient(900px 560px at 8% -8%, rgba(233, 178, 90, 0.22), transparent 64%),
     radial-gradient(700px 420px at 100% 0%, rgba(224, 179, 104, 0.10), transparent 60%),
     #191410;
+  /* The lamp's glow at the size of a card, since the page's own wash is far larger than the box. */
+  --card-fill:
+    radial-gradient(240px 150px at 6% -6%, rgba(233, 178, 90, 0.26), transparent 66%),
+    radial-gradient(200px 130px at 100% 0%, rgba(224, 179, 104, 0.12), transparent 60%),
+    var(--paper);
 }
 
-:root[data-look="lantern"][data-theme="light"] {
+:root[data-look="lantern"][data-theme="light"],
+:root[data-theme="light"] .look-card[data-look="lantern"] {
   color-scheme: light;
   --paper: #f5eedf;
   --paper-2: #fbf7ec;
@@ -107,10 +117,15 @@
     radial-gradient(900px 560px at 8% -8%, rgba(138, 95, 22, 0.14), transparent 64%),
     radial-gradient(700px 420px at 100% 0%, rgba(150, 99, 15, 0.08), transparent 60%),
     #f5eedf;
+  --card-fill:
+    radial-gradient(240px 150px at 6% -6%, rgba(138, 95, 22, 0.18), transparent 66%),
+    radial-gradient(200px 130px at 100% 0%, rgba(150, 99, 15, 0.09), transparent 60%),
+    var(--paper);
 }
 
 /* ---- 3. Plexiglass ---- */
-:root[data-look="plexiglass"] {
+:root[data-look="plexiglass"],
+.look-card[data-look="plexiglass"] {
   color-scheme: dark;
   --font-display: "Instrument Sans", system-ui, -apple-system, sans-serif;
   --font-body: "Instrument Sans", system-ui, -apple-system, sans-serif;
@@ -136,6 +151,8 @@
   --shadow-card: 0 24px 60px -28px rgba(0, 10, 24, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.16);
   --card-border: 1px solid rgba(155, 216, 255, 0.24);
   --backdrop: blur(22px);
+  --glass-sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.11), rgba(255, 255, 255, 0) 40%, rgba(111, 200, 255, 0.06) 100%);
+  --card-fill: var(--glass-sheen), var(--page-bg);
   --page-bg:
     radial-gradient(circle at 14% 10%, rgba(47, 159, 216, 0.32) 0, transparent 32%),
     radial-gradient(circle at 84% 8%, rgba(111, 200, 255, 0.22) 0, transparent 28%),
@@ -144,7 +161,8 @@
     linear-gradient(180deg, #06101c, #0b1c2e);
 }
 
-:root[data-look="plexiglass"][data-theme="light"] {
+:root[data-look="plexiglass"][data-theme="light"],
+:root[data-theme="light"] .look-card[data-look="plexiglass"] {
   color-scheme: light;
   --paper: #f4f9ff;
   --paper-2: rgba(255, 255, 255, 0.52);
@@ -163,6 +181,7 @@
   --shadow-card: 0 24px 60px -30px rgba(40, 90, 130, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.92);
   --card-border: 1px solid rgba(255, 255, 255, 0.85);
   --backdrop: blur(22px);
+  --glass-sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0) 40%, rgba(255, 255, 255, 0.18) 100%);
   --page-bg:
     radial-gradient(circle at 14% 10%, rgba(124, 200, 255, 0.52) 0, transparent 30%),
     radial-gradient(circle at 84% 8%, rgba(155, 216, 255, 0.42) 0, transparent 27%),
@@ -172,7 +191,8 @@
 }
 
 /* ---- 4. Hyacinth (classic 1.4.1) ---- */
-:root[data-look="hyacinth"] {
+:root[data-look="hyacinth"],
+.look-card[data-look="hyacinth"] {
   color-scheme: dark;
   --font-display: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-body: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -192,9 +212,9 @@
   --accent-2: #9b8cff;
   --accent-3: #4ade80;
   --accent-ink: #04121f;
-  --cta-bg: #4cc4ff;
+  --cta-bg: linear-gradient(135deg, color-mix(in srgb, #4cc4ff 86%, #000), color-mix(in srgb, #9b8cff 86%, #000));
   --cta-ink: #04121f;
-  --cta-hover: #7ad5ff;
+  --cta-hover: linear-gradient(135deg, #4cc4ff, #9b8cff);
   --shadow-card: 0 18px 45px rgba(0, 0, 0, 0.45);
   --card-border: 1px solid var(--rule);
   --backdrop: none;
@@ -204,7 +224,8 @@
     #020307;
 }
 
-:root[data-look="hyacinth"][data-theme="light"] {
+:root[data-look="hyacinth"][data-theme="light"],
+:root[data-theme="light"] .look-card[data-look="hyacinth"] {
   color-scheme: light;
   --paper: #f6f8fc;
   --paper-2: #ffffff;
@@ -217,9 +238,9 @@
   --accent-2: #6a4ce0;
   --accent-3: #14884a;
   --accent-ink: #ffffff;
-  --cta-bg: #0b7fd4;
+  --cta-bg: linear-gradient(135deg, #0b7fd4, #6a4ce0);
   --cta-ink: #ffffff;
-  --cta-hover: #0968af;
+  --cta-hover: linear-gradient(135deg, #0968af, #5a3dc8);
   --shadow-card: 0 16px 38px rgba(15, 30, 60, 0.10);
   --page-bg:
     radial-gradient(760px 440px at 18% -10%, rgba(11, 127, 212, 0.08), transparent 62%),
@@ -478,6 +499,17 @@ img { max-width: 100%; display: block; }
   display: block;
   border: 1px solid rgba(128, 128, 128, 0.25);
 }
+/* Each look's paper and highlight, in the page's current mode: the dots follow the dark or light switch. */
+.opt-swatches i:first-child { background: var(--sw-paper); }
+.opt-swatches i:last-child { background: var(--sw-accent); }
+.opt-swatches[data-look="moon"] { --sw-paper: #0b1016; --sw-accent: #8fd3cc; }
+.opt-swatches[data-look="lantern"] { --sw-paper: #191410; --sw-accent: #e9b25a; }
+.opt-swatches[data-look="plexiglass"] { --sw-paper: #071320; --sw-accent: #6fc8ff; }
+.opt-swatches[data-look="hyacinth"] { --sw-paper: #020307; --sw-accent: linear-gradient(135deg, #4cc4ff, #9b8cff); }
+:root[data-theme="light"] .opt-swatches[data-look="moon"] { --sw-paper: #eef2f6; --sw-accent: #1d7770; }
+:root[data-theme="light"] .opt-swatches[data-look="lantern"] { --sw-paper: #f5eedf; --sw-accent: #8a5f16; }
+:root[data-theme="light"] .opt-swatches[data-look="plexiglass"] { --sw-paper: #f4f9ff; --sw-accent: #2f9fd8; }
+:root[data-theme="light"] .opt-swatches[data-look="hyacinth"] { --sw-paper: #f6f8fc; --sw-accent: linear-gradient(135deg, #0b7fd4, #6a4ce0); }
 
 /* ---- Hero ---- */
 .hero {
@@ -697,13 +729,17 @@ h2 {
   gap: 18px;
 }
 
+/* Each card redefines the look tokens above for itself (see the .look-card[data-look] selectors), so it always
+   shows its own look, whichever look the page is wearing. Dark or light still follows the page's mode. */
 .look-card {
   display: flex;
   flex-direction: column;
   padding: 14px;
   border-radius: var(--radius-card);
   border: var(--card-border);
-  background: var(--paper-2);
+  font-family: var(--font-body);
+  background: var(--card-fill, var(--paper));
+  background-color: var(--paper);
   backdrop-filter: var(--backdrop);
   -webkit-backdrop-filter: var(--backdrop);
   box-shadow: var(--shadow-card);
@@ -742,12 +778,53 @@ h2 {
   margin-bottom: 4px;
 }
 
+.look-title span:first-child { letter-spacing: var(--tracking-display); }
+
+.look-cta {
+  align-self: flex-start;
+  margin-top: 12px;
+  padding: 7px 16px;
+  border-radius: var(--radius-btn);
+  background: var(--cta-bg);
+  color: var(--cta-ink);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
 .look-card p {
   margin: 0;
   font-size: 0.86rem;
   color: var(--muted);
   line-height: 1.45;
 }
+
+/* Each card carries a dark and a light screenshot of the real app in its own look; the page's mode picks one. */
+.look-card img { display: block; height: auto; }
+.look-card .shot-light { display: none; }
+:root[data-theme="light"] .look-card .shot-dark { display: none; }
+:root[data-theme="light"] .look-card .shot-light { display: block; }
+
+/* Hyacinth paints its cards with a blue-to-violet outline and its filled buttons with the same gradient. The outline is a
+   gradient behind a transparent border, so hover and the picked state keep that border and glow instead. */
+.look-card[data-look="hyacinth"] {
+  border-color: transparent;
+  --card-fill:
+    radial-gradient(220px 140px at 18% -10%, rgba(76, 196, 255, 0.14), transparent 62%) padding-box,
+    radial-gradient(200px 130px at 88% 4%, rgba(155, 140, 255, 0.14), transparent 60%) padding-box,
+    linear-gradient(var(--paper), var(--paper)) padding-box,
+    linear-gradient(135deg, var(--accent), var(--accent-2)) border-box;
+}
+:root[data-theme="light"] .look-card[data-look="hyacinth"] {
+  --card-fill:
+    radial-gradient(220px 140px at 18% -10%, rgba(11, 127, 212, 0.08), transparent 62%) padding-box,
+    radial-gradient(200px 130px at 88% 4%, rgba(106, 76, 224, 0.08), transparent 60%) padding-box,
+    linear-gradient(var(--paper), var(--paper)) padding-box,
+    linear-gradient(135deg, var(--accent), var(--accent-2)) border-box;
+}
+.look-card[data-look="hyacinth"]:hover,
+.look-card[data-look="hyacinth"][aria-pressed="true"] { border-color: transparent; }
+.look-card[data-look="hyacinth"]:hover { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent), var(--shadow-card); }
+.look-card[data-look="hyacinth"][aria-pressed="true"] { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 36%, transparent), var(--shadow-card); }
 
 /* ---- Features grid ---- */
 .feat-grid {

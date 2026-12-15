@@ -26,7 +26,7 @@ from charname import display_for, folder_for
 import llm_backends
 import sandbox
 from web import palace, palace_audit, episodes, memory_bank, dreams, eventgraph, quench, memory_policy, tensions, offscreen, examples as examples_mod
-from web import story_bible, docextract, expressions, cacheprobe, zodiac, decision
+from web import story_bible, docextract, expressions, cacheprobe, zodiac, decision, bonds
 
 
 def _mk(text):
@@ -104,6 +104,7 @@ SOLO_TEMPERATURE = 0.95     # creativity for 1:1 chats unless the user sets thei
 GROUP_TEMPERATURE = 0.95    # group members
 GROUP_CONSECUTIVE = 2       # most replies one member may give in a row within one turn
 AUTO_REPLY_LIMIT = 2        # most replies members give to each other after the director's picks, per turn; 0 turns this off
+MEMBER_PALACE_BUDGET = 900  # characters of one member's own Mind Palace entries added to its reply
 AUTO_REQUEST = "Continue the conversation: answer what the group has just said, in character."
 SUMMARY_MAX_MESSAGES = 400  # most messages folded into the running summary in one refresh (a save covers all of them)
 IDLE_SAVE_HOURS = 1         # a DeepSeek solo chat idle for an hour gets a save, while its cache is still likely held
@@ -653,6 +654,14 @@ class Engine:
         self.attitude_text = ""  # the relationship changes this turn, set by the server; empty when none
         self.attitude_stable = ""  # the relationship level and its tone, in the system prompt; changes rarely
         self.offscreen_text = "" # what the character did between sessions, set by the server; empty when off
+        # Group members, set by the server before a group turn. Each member's own mood and relationship text, the bonds
+        # between members, and the folders of the members' own Mind Palaces. All empty or off unless the admin switches are on.
+        self.member_state = {}       # member folder -> that member's mood and relationship notes for this turn
+        self.bonds = {}              # (member folder, other folder) -> bond state, see web/bonds.py
+        self.bonds_on = False        # bonds between members are carried into replies
+        self.voice_on = False        # members keep their own voice: recent lines, own Mind Palace
+        self.member_palace_dirs = {} # member folder -> the account's own palace folder for that member
+        self.relations_dream = False # the group's dream may write RELATION lines
         self.persist_config = persist_config
         self.allow_root_user = allow_root_user
         self.character_file = os.path.join(ai_dir, "character.md")
@@ -1439,6 +1448,16 @@ class Engine:
                 e["emotion"] = emotion
                 break
 
+    def decide_bonds(self, labels):
+        # The decision model's reading of how this turn moved the bonds between members, as parsed pairs. None when the
+        # model is not set up or failed, so the caller falls back to the keyword rules. The cast is shown by its one-line
+        # persona, the way the director sees it.
+        if not self.decision_active():
+            return None
+        cast = [(label, self._persona_line(os.path.join(folder, "character.md"), 160)) for folder, label in labels.items()]
+        history = decision.bond_history(self.full_history, decision.BOND_MESSAGES, labels)
+        return self._decide(decision.bonds_prompt(cast, history), lambda text: decision.parse_bonds(text, labels))
+
     def _member_emotion(self, block, speaker):
         # A group member's emotion for its own reply. The member's card and notes are the context; the newest entry of
         # the history is that reply.
@@ -2072,6 +2091,7 @@ class Engine:
         label = display_for(name)
         self._count_request()
         block, color = self._member_block(name)
+        extras = self._member_extras(name)   # sent with the reply request only; the emotion decision reads the plain card
         contents = self._window(self.window_size(), labelled=True)
         try:
             emotion_on = expressions.state(name)["emotions"]
@@ -2096,7 +2116,7 @@ class Engine:
                 )
                 ask = (f"[{label} respond to the group, answering the user's last message above]" if in_history
                        else f"[{label} respond to the group]: {request}")
-                message = block + "\n\n" + self._turn_notes() + ask
+                message = block + extras + "\n\n" + self._turn_notes() + ask
                 resp = _run_with_limit(self._call, progress, chat, message, label,
                                        _tracked(on_delta, progress), _tracked(on_think, progress))
                 if not _text(resp):
@@ -2171,6 +2191,70 @@ class Engine:
         if examples:
             block += "\n\n" + examples
         return f"--- Your character: {display_for(name)} ---\n" + block, color
+
+    def _member_labels(self):
+        return {m: display_for(m) for m in self.group_members}
+
+    # What sets one member apart from the others for its next reply, sent with the member's own block after the shared
+    # history so the cached prefix stays the same, holding its mood, relationship with the user, and bonds with the members
+    # who spoke last, its own recent lines, and the entries of its own Mind Palace that the latest messages call up.
+    def _member_extras(self, name):
+        parts = []
+        if self.member_state.get(name):
+            parts.append(self.member_state[name].strip())
+        speakers = [m.get("speaker") for m in reversed(self.full_history[-12:]) if m.get("role") == "model"]
+        if self.bonds_on and self.bonds:
+            text = bonds.describe(name, self.bonds, self._member_labels(), speakers)
+            if text:
+                parts.append(text)
+        if self.voice_on:
+            voice = self._voice_anchor(name)
+            if voice:
+                parts.append(voice)
+            recall = self._member_recall(name)
+            if recall:
+                parts.append(recall)
+        return ("\n\n" + "\n\n".join(parts)) if parts else ""
+
+    # The member's own last lines, and the word the previous speaker opened with. Members drift into one voice because
+    # each reads the others' lines as the strongest sample of how to write, so this puts the member's own sample back.
+    def _voice_anchor(self, name):
+        own = [str(m.get("text") or "").strip() for m in self.full_history if m.get("speaker") == name][-3:]
+        lines = [f"- {t[:220]}" for t in own if t]
+        last = next((m for m in reversed(self.full_history) if m.get("role") == "model" and m.get("speaker") != name), None)
+        opener = ""
+        if last:
+            words = re.findall(r"[\w']+", str(last.get("text") or ""))
+            opener = words[0] if words else ""
+        if not lines and not opener:
+            return ""
+        text = ("[Your voice. Keep your own diction, rhythm and habits. Never copy another member's wording, and do not "
+                "repeat your own lines below.]")
+        if lines:
+            text += "\nYour recent lines, as a reference for your voice only:\n" + "\n".join(lines)
+        if opener:
+            text += f"\nThe previous speaker opened with \"{opener}\". Open yours differently."
+        return text
+
+    # Entries of the member's own palace (the one it has in its own chat with this account) that the latest messages
+    # call up, kept to a small share of a prompt because every member of the group may add its own.
+    def _member_recall(self, name):
+        pdir = self.member_palace_dirs.get(name)
+        if not (self.palace_enabled and pdir and os.path.isdir(pdir)):
+            return ""
+        try:
+            entries, cfg = palace.load_all(pdir)
+            if not entries:
+                return ""
+            texts = [str(m.get("text") or "") for m in self.full_history[-palace.DEPTH_MAX:]]
+            kept = palace.match_entries(entries, texts, min(cfg["budget"], MEMBER_PALACE_BUDGET), cfg["recursive"])
+        except Exception as err:
+            self.log(f"[yellow]Member palace for {name} not read: {err}[/yellow]")
+            return ""
+        if not kept:
+            return ""
+        return ("[What you remember on your own, not shared with the group]\n"
+                + "\n\n".join(palace.block_for(e) for e in kept))
 
     @staticmethod
     def _ordered_mentions(text, labels):
@@ -2538,6 +2622,14 @@ class Engine:
             new_lines = [f"- [{e.get('speaker') or e.get('role')}]: {e['text']}" for e in span if e.get("text")]
             recent_events = eventgraph.recent_for_dream(self.graph)
         prompt = dreams.build_prompt(memory, auto, recent, new_lines, recent_events)
+        labels = self._member_labels()
+        relations_on = bool(self.is_group and self.relations_dream and len(labels) > 1)
+        if relations_on:
+            # The members' bonds are read from the latest messages, whether or not event memory is on.
+            shown = [f"- [{labels.get(e.get('speaker'), e.get('speaker') or e.get('role'))}]: {str(e.get('text') or '')[:300]}"
+                     for e in self.full_history[-30:] if e.get("text")]
+            prompt += ("\n\nMembers of this group: " + ", ".join(labels.values()) + ".\nLatest messages:\n"
+                       + "\n".join(shown) + "\n\nBesides the line forms above, you may also write:\n" + bonds.RELATION_NOTE)
         models = self._memory_models()
         text = None
         for m in models:
@@ -2556,6 +2648,7 @@ class Engine:
         if not text:
             return None
         changes, drops, note = dreams.parse(text)
+        relations = bonds.parse_relations(text, labels) if relations_on else []
         counts = {"added": 0, "updated": 0, "removed": 0}
         if changes or memory.strip():
             merged, counts = memory_bank.apply(memory, changes)
@@ -2605,12 +2698,19 @@ class Engine:
             items.append({"kind": "EVENT", "text": text[:dreams.ITEM_MAX]})
         for line in new_evolve:
             items.append({"kind": "EVOLVE", "text": str(line)[:dreams.ITEM_MAX]})
+        for rel in relations:
+            line = f"{labels[rel['a']]} to {labels[rel['b']]}: warmth {rel['warmth']:+g}, trust {rel['trust']:+g}"
+            if rel["note"]:
+                line += f" - {rel['note']}"
+            items.append({"kind": "RELATION", "text": line[:dreams.ITEM_MAX]})
         if note:
             items.append({"kind": "NOTE", "text": note[:dreams.ITEM_MAX]})
         items = items[:dreams.MAX_ITEMS]
         record = {"len": self.dream_len, "when": _now_iso(), "note": note, "added": counts["added"],
                   "updated": counts["updated"], "removed": counts["removed"], "dropped": dropped,
                   "events": events_added, "evolved": evolved, "items": items}
+        if relations:
+            record["relations"] = relations   # the server moves the stored bonds by these, see _dream_fire
         _write_json(self.dream_file, record)
         self._snapshot_tensions()
         self._build_system_prompt()

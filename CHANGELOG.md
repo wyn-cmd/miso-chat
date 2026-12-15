@@ -2,6 +2,29 @@
 
 Notable changes to Miso Chat, newest first. Version numbers follow MAJOR.MINOR.PATCH. The current version is in `VERSION`.
 
+## 1.8.4 - 2026-12-15
+
+This release adds group chat member bonds and per-member voice isolation, tracks model quota cooldowns, splits lazy-loaded UI modules out of app.js, and refreshes the product page look previews.
+
+### Added
+- Group chat member bonds in web/bonds.py and SQLite group_bonds storage so each ordered pair of members tracks warmth and trust independently.
+- Admin settings for group_relations_enabled and group_voice_enabled to toggle group bonds and keep each member's recent lines and Mind Palace distinct.
+- Group bonds panel in the chat settings sheet and read-only group relations endpoint under character life routes.
+- Model quota cooldown tracking in llm_backends.py so quota-blocked models pause until reset instead of failing repeatedly.
+- Lazy-loaded web/static/bible.js, web/static/panels.js, and web/static/worlds.js modules.
+- Interactive dark and light look preview screenshots in docs/screenshots/looks/ on the product page.
+
+### Changed
+- Extracted story bible, document import, check-ins, dreams, relationship admin, and worlds editors from web/static/app.js into lazy-loaded scripts.
+- Terminal client client/miso_remote.py shows the last 4 messages when opening a group chat instead of 2.
+- Product page docs/index.html and docs/site.css updated with the interactive look switcher.
+
+### Fixed
+- Guarded group proposal handling so solo-only proposals are not triggered across multiple group speakers.
+
+### Known issues
+- The 1.8.2 known issues still apply.
+
 ## 1.8.3 - 2026-12-14
 
 This release aligns the web interface themes with the product page, fixes CSP-blocked look loading on initial paint, and updates the Plexiglass screenshots.
