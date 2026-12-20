@@ -1,151 +1,612 @@
-/* Lantern: a look lit from within. Deep soot rooms with an amber lamp overhead: the ground is warm charcoal, your
-   own lines carry the lamp's amber edge, and the ambient field drifts in lantern glow. At home in the light theme it
-   becomes washi paper in the day, with the amber deepened to a tea colour that holds contrast. It loads over
-   redesign.css, like Moonlit and Plexiglass, so the layout, ids and behaviour are Spore's and this sheet changes the
-   surface only: the primary action stays an inverted pill (ink on the ground), colour stays with the data and the
-   reader's own marks. The sheet is applied by the data-look="lantern" attribute that common.js and the page's
-   head script set on <html>. The display face is Young Serif, already bundled. */
-/* Lantern v2: an editorial reading room. Sharper corners, a serif chat, a lamp's glow in the corner, and ruled
-   lines instead of bubbles, so the page reads like a ledger kept under a single lamp. */
+/* Lantern: an editorial reading room lit from within. Warm soot ground with an amber lamp overhead
+   (dark, default), or hand-made washi paper by day (light) with the amber deepened to tea.
+   It loads over redesign.css, keeping layout, ids, and behaviour shared while owning the surface:
+   Young Serif display and chat prose, sharp 6px ledger corners, an inverted ink block for primary
+   actions, ruled margin lines instead of chat bubbles, and a ruled writing line for the composer.
+   Applied by data-look="lantern" (common.js and look-init.js). */
 
+/* ---- 1. Tokens: dark (the lamp) and light (washi by day) ---- */
 :root[data-look="lantern"] {
   --font-display: "Young Serif", Georgia, serif;
   --font-body: "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
   --chat-font: "Young Serif", Georgia, serif;
   --display-weight: 400;
-  --tracking-display: -0.005em;
-  --grain: 0.12;
+  --tracking-display: -0.006em;
+  --grain: 0.1;
   --radius-card: 6px;
   --radius-field: 6px;
-  --shadow-card: none;
+  --shadow-card: 0 18px 44px -28px rgba(8, 5, 2, 0.72);
+  --shadow-soft: 0 8px 22px -14px rgba(8, 5, 2, 0.62);
   --color-error: #f2927f;
   color-scheme: dark;
-  /* dark, the lamp: warm soot with cards a step of lightness above it, cream ink, amber light for your own lines */
-  --color-paper: #191410; --color-paper-2: #231c15; --color-paper-3: #2f2419;
-  --color-ink: #f4ecdd; --color-ink-2: #decfb9; --color-muted: #9f9485;
-  --color-rule: #3f3428;
-  --color-accent: #e9b25a; --color-accent-2: #f3c988; --color-accent-ink: #241a0d; --color-focus: #f3c988;
-  --color-jade: #e0b368; --color-jade-ink: #241a0d;
-  --meta-theme: #191410;
+
+  /* Warm soot with cards a quiet step above, cream ink, amber lamp marks */
+  --color-paper: #18130f;
+  --color-paper-2: #221b14;
+  --color-paper-3: #2e2319;
+  --color-ink: #f5ede0;
+  --color-ink-2: #dfd0ba;
+  --color-muted: #a69884;
+  --color-rule: #3f3326;
+  --color-rule-strong: #5a4835;
+  --color-accent: #e9b25a;
+  --color-accent-2: #f4cc8d;
+  --color-accent-ink: #23190c;
+  --color-focus: #f4cc8d;
+  --color-jade: #dba85c;
+  --color-jade-ink: #23190c;
+  --meta-theme: #18130f;
+
+  --lantern-chrome: color-mix(in oklab, var(--color-paper-2) 92%, var(--color-paper));
+  --lantern-lamp-a: color-mix(in oklab, var(--color-accent) 20%, transparent);
+  --lantern-lamp-b: color-mix(in oklab, var(--color-jade) 10%, transparent);
+  --lantern-scrim: color-mix(in oklab, var(--color-paper) 76%, transparent);
+  --lantern-selection-bg: color-mix(in oklab, var(--color-accent) 28%, transparent);
+  --lantern-scroll-thumb: #4b3d2e;
+  --lantern-scroll-thumb-hover: #64513d;
 }
 
-/* light, washi by day: paper warm as hand-made stock, the amber deepened to hold 4.5:1 on it */
 :root[data-look="lantern"][data-theme="light"] {
   color-scheme: light;
-  --grain: 0.05;
-  --color-paper: #f5eedf; --color-paper-2: #fbf7ec; --color-paper-3: #ecdfc8;
-  --color-ink: #241a10; --color-ink-2: #4c3d29; --color-muted: #776951;
-  --color-rule: #dbcfb7;
-  --color-accent: #8a5f16; --color-accent-2: #6f4b10; --color-accent-ink: #fbf7ec; --color-focus: #8a5f16;
-  --color-jade: #96630f; --color-jade-ink: #fbf7ec;
+  --grain: 0.04;
+  --color-paper: #f5eedf;
+  --color-paper-2: #fcf8ee;
+  --color-paper-3: #ebdfc9;
+  --color-ink: #24190f;
+  --color-ink-2: #4a3a26;
+  --color-muted: #695b45;
+  --color-rule: #d9ccb4;
+  --color-rule-strong: #b9a787;
+  --color-accent: #8a5e14;
+  --color-accent-2: #6d490e;
+  --color-accent-ink: #fcf8ee;
+  --color-focus: #8a5e14;
+  --color-jade: #946210;
+  --color-jade-ink: #fcf8ee;
   --meta-theme: #f5eedf;
   --color-error: #b3341f;
+
+  --shadow-card: 0 18px 40px -26px rgba(36, 25, 15, 0.22);
+  --shadow-soft: 0 8px 20px -14px rgba(36, 25, 15, 0.16);
+  --lantern-chrome: color-mix(in oklab, var(--color-paper-2) 94%, var(--color-paper));
+  --lantern-lamp-a: color-mix(in oklab, var(--color-accent) 12%, transparent);
+  --lantern-lamp-b: color-mix(in oklab, var(--color-jade) 7%, transparent);
+  --lantern-scrim: color-mix(in oklab, var(--color-paper) 74%, transparent);
+  --lantern-selection-bg: color-mix(in oklab, var(--color-accent) 20%, transparent);
+  --lantern-scroll-thumb: #cabba0;
+  --lantern-scroll-thumb-hover: #ae9c7d;
 }
 
-/* The lamp's glow: a warm radial pooling in the corner, stronger than the shared wash. */
+/* ---- 2. Lamp glow, ambient field, and browser surfaces ---- */
 :root[data-look="lantern"] body {
+  background-color: var(--color-paper);
   background-image:
-    radial-gradient(900px 560px at 8% -8%, color-mix(in oklab, var(--color-accent) 22%, transparent), transparent 64%),
-    radial-gradient(700px 420px at 100% 0%, color-mix(in oklab, var(--color-jade) 10%, transparent), transparent 60%);
+    radial-gradient(960px 580px at 8% -10%, var(--lantern-lamp-a), transparent 64%),
+    radial-gradient(740px 440px at 100% 0%, var(--lantern-lamp-b), transparent 60%);
   background-attachment: fixed;
   background-repeat: no-repeat;
-}
-:root[data-look="lantern"][data-theme="light"] body {
-  background-image:
-    radial-gradient(900px 560px at 8% -8%, color-mix(in oklab, var(--color-accent) 14%, transparent), transparent 64%),
-    radial-gradient(700px 420px at 100% 0%, color-mix(in oklab, var(--color-jade) 8%, transparent), transparent 60%);
+  color: var(--color-ink-2);
 }
 
-/* Sharper, editorial corners on everything but the true circles. */
-:root[data-look="lantern"] button:not(.home-info):not(.fav-star),
+:root[data-look="lantern"] .ambient-page {
+  --tone-1: var(--color-accent);
+  --tone-2: color-mix(in oklab, var(--color-jade) 78%, var(--color-ink-2));
+  --tone-3: var(--color-ink-2);
+}
+
+:root[data-look="lantern"] ::selection {
+  background: var(--lantern-selection-bg);
+  color: var(--color-ink);
+}
+
+:root[data-look="lantern"] input,
+:root[data-look="lantern"] textarea {
+  caret-color: var(--color-accent);
+}
+
+:root[data-look="lantern"] a {
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in oklab, var(--color-accent) 48%, transparent);
+  transition: color 160ms var(--ease-out), text-decoration-color 160ms var(--ease-out);
+}
+:root[data-look="lantern"] a:hover {
+  color: var(--color-ink);
+  text-decoration-color: var(--color-accent);
+}
+
+:root[data-look="lantern"] * {
+  scrollbar-width: thin;
+  scrollbar-color: var(--lantern-scroll-thumb) transparent;
+}
+:root[data-look="lantern"] *::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+:root[data-look="lantern"] *::-webkit-scrollbar-track {
+  background: transparent;
+}
+:root[data-look="lantern"] *::-webkit-scrollbar-thumb {
+  background: var(--lantern-scroll-thumb);
+  border-radius: 3px;
+}
+:root[data-look="lantern"] *::-webkit-scrollbar-thumb:hover {
+  background: var(--lantern-scroll-thumb-hover);
+}
+
+:root[data-look="lantern"] :focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+:root[data-look="lantern"] .muted {
+  color: var(--color-muted);
+}
+
+:root[data-look="lantern"] .tok-totals,
+:root[data-look="lantern"] .tok-entries,
+:root[data-look="lantern"] .metric-head,
+:root[data-look="lantern"] #tokenText,
+:root[data-look="lantern"] td {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- 3. Editorial corners and chrome ---- */
+:root[data-look="lantern"] button:not(.home-info):not(.fav-star):not(.icon-btn):not(.call-round),
 :root[data-look="lantern"] input:not([type=checkbox]):not([type=radio]):not([type=color]):not([type=file]):not([type=range]),
 :root[data-look="lantern"] select,
 :root[data-look="lantern"] textarea,
-:root[data-look="lantern"] .card, :root[data-look="lantern"] .set-card, :root[data-look="lantern"] .home-card,
-:root[data-look="lantern"] dialog, :root[data-look="lantern"] .sheet, :root[data-look="lantern"] .sheet-card {
+:root[data-look="lantern"] .card,
+:root[data-look="lantern"] .set-panel,
+:root[data-look="lantern"] .set-card,
+:root[data-look="lantern"] .home-card,
+:root[data-look="lantern"] dialog,
+:root[data-look="lantern"] .sheet,
+:root[data-look="lantern"] .sheet-card {
   border-radius: var(--radius-field);
 }
 
-/* The primary action is the room's own ink turned into a block: a cream block with a soot label in the dark look, the
-   reverse on washi. Squared corners, not a pill. */
+:root[data-look="lantern"] header {
+  background: var(--lantern-chrome);
+  border-bottom: 1px solid var(--color-rule);
+}
+:root[data-look="lantern"] .brand {
+  font-style: italic;
+  letter-spacing: -0.01em;
+  color: var(--color-ink);
+}
+:root[data-look="lantern"] .sidebar {
+  background: var(--lantern-chrome);
+  border-right: 1px solid var(--color-rule);
+}
+:root[data-look="lantern"] .side-section {
+  border-top: 1px solid var(--color-rule);
+}
+:root[data-look="lantern"] #chatSection .bar {
+  border-bottom: 1px solid var(--color-rule);
+}
+:root[data-look="lantern"] .chat-title {
+  font-size: var(--text-xl);
+  color: var(--color-ink);
+}
+:root[data-look="lantern"] .chat-icon,
+:root[data-look="lantern"] .char-icon {
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 1px var(--color-rule);
+}
+
+/* ---- 4. Controls: inverted ink block primary, quiet ruled ghost ---- */
 :root[data-look="lantern"] #sendBtn,
 :root[data-look="lantern"] button:not(.ghost):not(.danger):not(.char-item):not(.icon-btn):not(.dice-btn):not(.del-btn):not(.home-info):not(.home-open):not(.set-card):not(.wz-pill):not(.wz-route):not(.fav-star):not(.call-round) {
-  background: var(--color-ink); color: var(--color-paper); border-radius: var(--radius-field);
+  background: var(--color-ink);
+  color: var(--color-paper);
+  border: 0;
+  border-radius: var(--radius-field);
+  box-shadow: none;
+  font-weight: 600;
+  transition: background-color 150ms var(--ease-out), transform 120ms var(--ease-out), color 150ms var(--ease-out);
 }
-:root[data-look="lantern"] #sendBtn:hover,
-:root[data-look="lantern"] button:not(.ghost):not(.danger):not(.char-item):not(.icon-btn):not(.dice-btn):not(.del-btn):not(.home-info):not(.home-open):not(.set-card):not(.wz-pill):not(.wz-route):not(.fav-star):not(.call-round):hover {
+:root[data-look="lantern"] #sendBtn:hover:not(:disabled),
+:root[data-look="lantern"] button:not(.ghost):not(.danger):not(.char-item):not(.icon-btn):not(.dice-btn):not(.del-btn):not(.home-info):not(.home-open):not(.set-card):not(.wz-pill):not(.wz-route):not(.fav-star):not(.call-round):hover:not(:disabled) {
   background: var(--color-ink-2);
 }
-:root[data-look="lantern"] button:not(.ghost):disabled {
-  background: var(--color-paper-3); color: var(--color-muted); box-shadow: none;
+:root[data-look="lantern"] #sendBtn:active:not(:disabled),
+:root[data-look="lantern"] button:not(.ghost):not(.danger):not(.char-item):not(.icon-btn):not(.dice-btn):not(.del-btn):not(.home-info):not(.home-open):not(.set-card):not(.wz-pill):not(.wz-route):not(.fav-star):not(.call-round):active:not(:disabled) {
+  transform: translateY(1px);
 }
+:root[data-look="lantern"] button:not(.ghost):disabled {
+  background: var(--color-paper-3);
+  color: var(--color-muted);
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+/* Override redesign.css's harsh 1.5px ink-2 outline on ghost buttons */
 :root[data-look="lantern"] button.ghost {
+  background: transparent;
+  color: var(--color-ink-2);
+  border-radius: var(--radius-field);
+  box-shadow: inset 0 0 0 1px var(--color-rule-strong);
+  font-weight: 500;
+  transition: color 150ms var(--ease-out), background-color 150ms var(--ease-out), box-shadow 150ms var(--ease-out);
+}
+:root[data-look="lantern"] button.ghost:hover:not(:disabled) {
+  color: var(--color-ink);
+  background: var(--color-paper-3);
+  box-shadow: inset 0 0 0 1px var(--color-rule-strong);
+}
+:root[data-look="lantern"] button.ghost:active:not(:disabled) {
+  background: color-mix(in oklab, var(--color-paper-3) 76%, var(--color-accent));
+}
+:root[data-look="lantern"] button.ghost:disabled {
+  color: var(--color-muted);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--color-rule);
+}
+
+:root[data-look="lantern"] button.danger {
+  background: transparent;
+  color: var(--color-error);
+  border-radius: var(--radius-field);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-error) 52%, var(--color-rule));
+}
+:root[data-look="lantern"] button.danger:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--color-error) 12%, transparent);
+  box-shadow: inset 0 0 0 1px var(--color-error);
+}
+
+:root[data-look="lantern"] .icon-btn {
+  color: var(--color-ink-2);
+  border-radius: var(--radius-field);
+  transition: color 150ms var(--ease-out), background-color 150ms var(--ease-out);
+}
+:root[data-look="lantern"] .icon-btn:hover:not(:disabled) {
+  color: var(--color-ink);
+  background: var(--color-paper-3);
+}
+
+/* Form fields: quiet 1px editorial rule instead of redesign.css's heavy 1.5px outline */
+:root[data-look="lantern"] input:not([type=checkbox]):not([type=radio]):not([type=color]):not([type=file]):not([type=range]),
+:root[data-look="lantern"] select,
+:root[data-look="lantern"] textarea {
+  background: var(--color-paper);
+  color: var(--color-ink);
+  border: 0;
+  box-shadow: inset 0 0 0 1px var(--color-rule);
+  transition: box-shadow 150ms var(--ease-out), background-color 150ms var(--ease-out);
+}
+:root[data-look="lantern"] input:not([type=checkbox]):not([type=radio]):not([type=color]):not([type=file]):not([type=range]):hover:not(:focus),
+:root[data-look="lantern"] select:hover:not(:focus),
+:root[data-look="lantern"] textarea:hover:not(:focus) {
+  box-shadow: inset 0 0 0 1px var(--color-rule-strong);
+}
+:root[data-look="lantern"] input:not([type=checkbox]):not([type=radio]):not([type=color]):not([type=file]):not([type=range]):focus,
+:root[data-look="lantern"] select:focus,
+:root[data-look="lantern"] textarea:focus {
+  outline: none;
+  background: var(--color-paper-2);
+  box-shadow: inset 0 0 0 1px var(--color-accent), 0 0 0 3px var(--accent-soft);
+}
+:root[data-look="lantern"] select option,
+:root[data-look="lantern"] select optgroup {
+  background: var(--color-paper-2);
+  color: var(--color-ink);
+}
+:root[data-look="lantern"] input[type=color] {
+  box-shadow: inset 0 0 0 1px var(--color-rule-strong);
+}
+:root[data-look="lantern"] input[type=checkbox],
+:root[data-look="lantern"] input[type=radio],
+:root[data-look="lantern"] input[type=range] {
+  accent-color: var(--color-accent);
+}
+
+/* ---- 5. Sidebar navigation: receding ledger with italic active label + amber mark ---- */
+:root[data-look="lantern"] .sidebar .char-item,
+:root[data-look="lantern"] .sheet .char-item,
+:root[data-look="lantern"] .char-item {
+  background: transparent;
+  border-color: transparent;
+  border-radius: 4px;
+  box-shadow: none;
+  transition: background-color 150ms var(--ease-out), color 150ms var(--ease-out), box-shadow 150ms var(--ease-out);
+}
+:root[data-look="lantern"] .char-item .char-name {
+  color: var(--color-muted);
+  transition: color 150ms var(--ease-out);
+}
+:root[data-look="lantern"] .sidebar .char-item:hover:not(:disabled),
+:root[data-look="lantern"] .sheet .char-item:hover:not(:disabled),
+:root[data-look="lantern"] .char-item:hover:not(:disabled) {
+  background: var(--color-paper-3);
+}
+:root[data-look="lantern"] .char-item:hover:not(:disabled) .char-name {
+  color: var(--color-ink);
+}
+:root[data-look="lantern"] .sidebar .char-item.active,
+:root[data-look="lantern"] .sheet .char-item.active,
+:root[data-look="lantern"] .char-item.active {
+  background: color-mix(in oklab, var(--color-accent) 7%, transparent);
+  border-color: transparent;
+  box-shadow: inset 2px 0 0 var(--color-accent);
+}
+:root[data-look="lantern"] .char-item.active .char-name {
+  color: var(--color-ink);
+  font-style: italic;
+}
+:root[data-look="lantern"] .unread-dot {
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
+}
+:root[data-look="lantern"] .fav-star {
+  color: var(--color-accent);
+}
+
+/* ---- 6. Chat: ruled editorial ledger, never bubbles ---- */
+:root[data-look="lantern"] .log {
+  padding: var(--space-md) var(--space-xs);
+}
+:root[data-look="lantern"] .line {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  border-radius: 0;
+  border-left: 1px solid var(--color-rule);
+  padding: var(--space-xs) var(--space-sm) var(--space-xs) var(--space-md);
+  margin: 0 0 var(--space-md);
+  font-family: var(--chat-font);
+  line-height: 1.72;
+  transition: border-color 150ms var(--ease-out), background-color 150ms var(--ease-out);
+}
+:root[data-look="lantern"] .line .speaker {
+  font-family: var(--font-body);
+  font-size: var(--text-xs);
+  letter-spacing: 0.01em;
+  color: var(--color-muted);
+}
+:root[data-look="lantern"] .line .text {
+  font-family: var(--chat-font);
+  color: var(--color-ink-2);
+}
+:root[data-look="lantern"] .line.mine,
+:root[data-look="lantern"] .line.mine:not(.note) {
+  background: color-mix(in oklab, var(--color-accent) 6%, transparent);
+  margin-left: auto;
+  margin-right: 0;
+  width: fit-content;
+  max-width: 82%;
+  box-shadow: none;
+  border-left: 2px solid var(--color-accent);
+  padding: var(--space-xs) var(--space-md);
+}
+:root[data-look="lantern"] .line.mine .speaker {
+  color: color-mix(in oklab, var(--color-accent) 82%, var(--color-ink));
+}
+:root[data-look="lantern"] .line.mine .text {
+  color: var(--color-ink);
+}
+:root[data-look="lantern"] .line.note,
+:root[data-look="lantern"] .line.event {
+  background: transparent;
+  box-shadow: none;
+  border-left: 1px solid var(--color-rule);
+  color: var(--color-muted);
+  font-style: italic;
+}
+:root[data-look="lantern"] .line.picked {
+  background: color-mix(in oklab, var(--color-accent) 10%, transparent);
+  border-left-color: var(--color-accent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-accent) 45%, transparent);
+}
+:root[data-look="lantern"] .text code,
+:root[data-look="lantern"] .text pre {
+  background: var(--color-paper-2);
+  box-shadow: inset 0 0 0 1px var(--color-rule);
+  border-radius: 4px;
+}
+:root[data-look="lantern"] .text blockquote {
+  border-left: 2px solid var(--color-accent);
+  color: var(--color-ink-2);
+}
+:root[data-look="lantern"] .think {
+  background: var(--color-paper-2);
+  box-shadow: inset 0 0 0 1px var(--color-rule);
+  border-radius: 4px;
+}
+:root[data-look="lantern"] .turn-tools button:hover {
+  color: var(--color-accent);
+}
+
+/* ---- 7. Composer: a ruled writing line, not a boxed well ---- */
+:root[data-look="lantern"] .composer {
+  background: var(--lantern-chrome);
+  border-top: 1px solid var(--color-rule);
+}
+:root[data-look="lantern"] .msg-wrap {
+  background: transparent;
+  box-shadow: none;
+  border: 0;
+  border-bottom: 1px solid var(--color-rule-strong);
+  border-radius: 0;
+  padding: var(--space-xs) var(--space-2xs);
+  transition: border-color 150ms var(--ease-out);
+}
+:root[data-look="lantern"] .msg-wrap:hover:not(:focus-within) {
+  border-bottom-color: var(--color-muted);
+}
+:root[data-look="lantern"] .msg-wrap:focus-within {
+  background: transparent;
+  box-shadow: none;
+  border-bottom-color: var(--color-accent);
+}
+:root[data-look="lantern"] #msg,
+:root[data-look="lantern"] .msg-wrap textarea {
+  font-family: var(--chat-font);
+  background: transparent;
+  box-shadow: none;
+  color: var(--color-ink);
+}
+:root[data-look="lantern"] #msg:focus,
+:root[data-look="lantern"] .msg-wrap textarea:focus {
+  background: transparent;
+  box-shadow: none;
+}
+:root[data-look="lantern"] #sendBtn {
+  border-radius: var(--radius-field);
+}
+:root[data-look="lantern"] .dice-btn:hover {
+  color: var(--color-accent);
+}
+
+/* ---- 8. Cards, gallery, settings, dialogs, and tables ---- */
+:root[data-look="lantern"] .card {
+  background: var(--color-paper-2);
+  border: 1px solid var(--color-rule);
+  box-shadow: var(--shadow-soft);
+}
+:root[data-look="lantern"] .set-panel {
+  background: var(--color-paper-2);
+  border: 1px solid var(--color-rule);
+  box-shadow: none;
+}
+:root[data-look="lantern"] .set-card,
+:root[data-look="lantern"] #settingsSheet .set-card,
+:root[data-look="lantern"] .home-card {
+  box-shadow: none;
+  border: 1px solid var(--color-rule);
+  background: var(--color-paper-2);
+  transition: background-color 150ms var(--ease-out), border-color 150ms var(--ease-out);
+}
+:root[data-look="lantern"] .set-card:hover,
+:root[data-look="lantern"] #settingsSheet .set-card:hover,
+:root[data-look="lantern"] #settingsSheet .set-card:focus-visible,
+:root[data-look="lantern"] .home-card:hover {
+  background: var(--color-paper-3);
+  border-color: var(--color-rule-strong);
+  box-shadow: none;
+}
+/* Replace redesign.css's coral gradient border on art cards */
+:root[data-look="lantern"] .home-card.has-art {
+  background: var(--color-paper-2);
+  border: 1px solid color-mix(in oklab, var(--color-accent) 34%, var(--color-rule));
+}
+:root[data-look="lantern"] .home-card.has-art:hover {
+  border-color: color-mix(in oklab, var(--color-accent) 62%, var(--color-rule));
+}
+:root[data-look="lantern"] .home-card.has-art .home-tag,
+:root[data-look="lantern"] .home-card.has-art .home-info {
+  background: color-mix(in oklab, var(--color-paper) 74%, transparent);
+  color: var(--color-ink);
+}
+:root[data-look="lantern"] .home-tag,
+:root[data-look="lantern"] .tag-chip {
+  background: var(--color-paper-3);
+  color: var(--color-ink-2);
+  border: 1px solid var(--color-rule);
+  border-radius: 4px;
+}
+:root[data-look="lantern"] .tag-chip.on,
+:root[data-look="lantern"] .home-tag.on {
+  background: var(--color-ink);
+  color: var(--color-paper);
+  border-color: transparent;
+}
+
+:root[data-look="lantern"] .export-box {
+  background: var(--color-paper-3);
+  border: 1px solid var(--color-rule);
+}
+:root[data-look="lantern"] .pick-bar {
+  background: var(--color-paper-2);
+  box-shadow: inset 0 0 0 1px var(--color-rule);
   border-radius: var(--radius-field);
 }
 
-/* Navigation recedes: the active character is marked by its label going to full ink and italic, not by a filled row. */
-:root[data-look="lantern"] .char-item {
-  background: transparent; border-color: transparent; box-shadow: none;
+:root[data-look="lantern"] dialog {
+  background: var(--color-paper-2);
+  color: var(--color-ink-2);
+  border: 1px solid var(--color-rule-strong);
+  box-shadow: var(--shadow-card);
 }
-:root[data-look="lantern"] .char-item .char-name { color: var(--color-muted); }
-:root[data-look="lantern"] .char-item:hover:not(:disabled) { background: var(--color-paper-2); }
-:root[data-look="lantern"] .char-item.active { background: transparent; border-color: transparent; box-shadow: none; }
-:root[data-look="lantern"] .char-item.active .char-name { color: var(--color-ink); font-style: italic; }
-:root[data-look="lantern"] .char-item.active { box-shadow: inset 2px 0 0 var(--color-accent); }
+:root[data-look="lantern"] dialog::backdrop {
+  background: color-mix(in oklab, var(--color-paper) 76%, transparent);
+  backdrop-filter: blur(3px);
+}
+:root[data-look="lantern"] .sheet,
+:root[data-look="lantern"] .sheet-card {
+  background: var(--color-paper);
+  border: 1px solid var(--color-rule);
+  box-shadow: var(--shadow-card);
+}
 
-/* Chat: a ruled ledger, not bubbles. Your own lines carry the lamp's amber edge; notes and events a rule edge. */
-:root[data-look="lantern"] .line {
-  background: transparent; border: 0; box-shadow: none; border-radius: 0;
-  border-left: 1px solid var(--color-rule); padding-left: var(--space-md);
-  font-family: var(--chat-font); line-height: 1.7;
+:root[data-look="lantern"] .bar-track,
+:root[data-look="lantern"] .metric .bar-track,
+:root[data-look="lantern"] .token-meter .bar-track {
+  background: var(--color-paper);
+  box-shadow: inset 0 0 0 1px var(--color-rule);
+  border-radius: 3px;
 }
-:root[data-look="lantern"] .line.mine, :root[data-look="lantern"] .line.mine:not(.note) {
-  background: transparent; margin-left: auto; margin-right: 0; width: fit-content; max-width: 82%;
-  box-shadow: none; border-left: 2px solid var(--color-accent); padding-left: var(--space-md);
+:root[data-look="lantern"] .bar-fill,
+:root[data-look="lantern"] .token-meter .bar-fill {
+  background: var(--color-accent);
+  border-radius: 2px;
 }
-:root[data-look="lantern"] .line.note, :root[data-look="lantern"] .line.event {
-  background: transparent; box-shadow: none; border-left: 1px solid var(--color-rule);
-}
-:root[data-look="lantern"] .line .text { font-family: var(--chat-font); }
 
-/* Cards and panels: a hairline rule, not a tone step. */
-:root[data-look="lantern"] .set-card, :root[data-look="lantern"] .home-card {
-  box-shadow: none; border: 1px solid var(--color-rule); background: var(--color-paper-2);
+:root[data-look="lantern"] .stats .chart,
+:root[data-look="lantern"] .chart {
+  background: var(--color-paper-2);
+  border: 1px solid var(--color-rule);
 }
-:root[data-look="lantern"] .home-card:hover { background: var(--color-paper-3); border-color: var(--color-muted); }
 
-/* Muted labels read as a second ink, not as disabled text. */
-:root[data-look="lantern"] .muted { color: var(--color-muted); }
+:root[data-look="lantern"] th {
+  color: var(--color-muted);
+  border-bottom-color: var(--color-rule);
+}
+:root[data-look="lantern"] td {
+  border-bottom-color: color-mix(in oklab, var(--color-rule) 72%, transparent);
+}
 
-/* Chat art: a character's picture sits behind the page under a scrim in the ground's colour. */
-:root[data-look="lantern"] { --lantern-scrim: color-mix(in oklab, var(--color-paper) 74%, transparent); }
+/* Login and centered utility cards */
+:root[data-look="lantern"] body.centered {
+  background-color: var(--color-paper);
+  background-image:
+    radial-gradient(660px 440px at 18% 0%, var(--lantern-lamp-a), transparent 68%),
+    radial-gradient(560px 380px at 88% 100%, var(--lantern-lamp-b), transparent 70%);
+  background-attachment: fixed;
+  background-repeat: no-repeat;
+}
+:root[data-look="lantern"] body.centered .card {
+  background: var(--color-paper-2);
+  border: 1px solid var(--color-rule);
+  box-shadow: var(--shadow-card);
+}
+
+/* ---- 9. Chat art: warm paper scrim keeps serif ink crisp over any photo ---- */
 :root[data-look="lantern"] body.page-art {
-  background: linear-gradient(var(--lantern-scrim), var(--lantern-scrim)), linear-gradient(var(--shade-overlay), var(--shade-overlay)), var(--chat-art) center / cover no-repeat fixed; /* a flat neutral scrim over a photograph */
+  background:
+    linear-gradient(var(--lantern-scrim), var(--lantern-scrim)),
+    linear-gradient(var(--shade-overlay), var(--shade-overlay)),
+    var(--chat-art) center / cover no-repeat fixed;
 }
 :root[data-look="lantern"] #chatSection.has-art .log {
-  background: color-mix(in oklab, var(--color-paper-2) 62%, transparent);
+  background: color-mix(in oklab, var(--color-paper-2) 66%, transparent);
+  border-radius: var(--radius-card);
+  padding: var(--space-md);
 }
 
-/* Composer: a ruled writing line, not a boxed well. */
-:root[data-look="lantern"] .msg-wrap {
-  background: transparent; box-shadow: none; border: 0; border-bottom: 1px solid var(--color-rule); border-radius: 0;
-}
-:root[data-look="lantern"] .msg-wrap:focus-within { box-shadow: none; border-bottom-color: var(--color-accent); }
-:root[data-look="lantern"] #msg, :root[data-look="lantern"] .msg-wrap textarea { font-family: var(--chat-font); }
-:root[data-look="lantern"] #sendBtn { border-radius: var(--radius-field); }
-
-/* Header: the brand leans on the serif, the chat title a step larger. */
-:root[data-look="lantern"] .brand { font-style: italic; }
-:root[data-look="lantern"] .chat-title { font-size: var(--text-xl); }
-
-/* Phone header: the chat's name is squeezed to a sliver beside the wordmark, which is wider here in Young Serif,
-   so it hides at the same width where Spore shows it as one letter. */
+/* ---- 10. Phone header ---- */
 @media (max-width: 760px) {
-  :root[data-look="lantern"] #headerChat .chat-title { display: none; }
+  :root[data-look="lantern"] #headerChat .chat-title {
+    display: none;
+  }
   :root[data-look="lantern"] .home-title {
-    display: flex; flex-wrap: wrap; align-items: baseline;
-    column-gap: var(--space-3xs); row-gap: var(--space-4xs);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: var(--space-3xs);
+    row-gap: var(--space-4xs);
     padding-right: var(--space-2xl);
   }
-  :root[data-look="lantern"] .home-title .char-badge { margin: 0; }
+  :root[data-look="lantern"] .home-title .char-badge {
+    margin: 0;
+  }
 }

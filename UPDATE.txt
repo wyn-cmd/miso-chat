@@ -1,3 +1,18 @@
+Miso Chat 1.9.0 update (from 1.8.5)
+
+This release refreshes the Moonlit, Lantern, and Plexiglass web themes and cuts background token usage on helper calls and cache-anchored solo chats. Existing installs keep their data and settings.
+
+New in 1.9.0
+- Moonlit, Lantern, and Plexiglass web themes refreshed with quieter borders, themed browser surfaces, better contrast, and preserved theme layouts.
+- Helper calls for decisions, group director picks, dreams, story bible, document imports, off-screen notes, tensions, and non-cached summaries now disable thinking and set output token caps.
+- OpenAI-compatible backends now forward max_output_tokens as max_tokens.
+- Cache-anchored solo chats with quenching enabled now run stage-2 compression once per save cycle on carry-over messages without breaking the cached prefix.
+- Server VERSION, terminal client client/miso_remote.py, and docs/index.html bumped to 1.9.0.
+
+Back up first. Copy the install folder, including .env and data/, before you extract this zip over it. The zip leaves .env, data/ and the character folders alone.
+
+The terminal client is 1.9.0. Run client/miso_remote.py from this zip.
+
 Miso Chat 1.8.5 update (from 1.8.4)
 
 This release updates the product page version and package commands to 1.8.5 and bumps the server and terminal client in step. Existing installs keep their data and settings.

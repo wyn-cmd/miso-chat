@@ -315,6 +315,8 @@ def decision_call(client, model):
         chat = client.chats.create(
             model=model,
             config=types.GenerateContentConfig(system_instruction=decision.SYSTEM, temperature=0.2,
+                                               max_output_tokens=256,
+                                               thinking_config=thinking_config_for(model, False),
                                                safety_settings=safety_settings()))
         return _text(chat.send_message(prompt)) or ""
     return call
@@ -672,6 +674,7 @@ class Engine:
         self.quench_enabled = False        # this account's near-lossless token quenching; set by the server
         self.clip_enabled = True           # this account's clipping of older window messages; set by the server
         self._quench_memo = None           # the quenched older part of the window, kept while its messages do not change
+        self._anchored_quench_memo = None  # stage-2 quenched carry-over block of an anchored cycle, fixed between saves
         self._sent_texts = []              # the window texts in the last prompt sent, for the next-prompt estimate
         self._sent_system = None           # the system text that prompt used
         self._sent_start = 0               # the chat position of the first message in that prompt's history
@@ -2337,13 +2340,34 @@ class Engine:
             recent = recent[1:]
             start += 1
         roles = [e.get("role", "user") for e in recent]
-        texts = self._stage_one_texts(recent)
+        report = None
+        if self.quench_enabled:
+            # Stage-2 quench runs once per save cycle on the carry-over messages already behind the anchor save point,
+            # so the prefix sent to the provider stays byte-identical for the whole 80-message cycle.
+            period = self.memory_every()
+            origin = self.cycle_origin(total)
+            saved_at = origin + ((total - origin) // period) * period
+            older = max(0, min(len(recent), saved_at - start))
+            raw = [str(e.get("text") or "") for e in recent]
+            if older:
+                key = (start, tuple(raw[:older]), tuple(roles[:older]))
+                if self._anchored_quench_memo is None or self._anchored_quench_memo[0] != key:
+                    staged = [quench.strip(self.safe_text(t)) for t in raw[:older]]
+                    done, report = quench.gate(staged, protect=[r != "model" for r in roles[:older]])
+                    self._anchored_quench_memo = (key, list(done), report)
+                _, done, report = self._anchored_quench_memo
+                newer = [quench.strip(self.safe_text(t)) for t in raw[older:]]
+                texts = list(done) + newer
+            else:
+                texts = [quench.strip(self.safe_text(t)) for t in raw]
+        else:
+            texts = self._stage_one_texts(recent)
         formatted = []
         for e, role, text in zip(recent, roles, texts):
             if labelled:
                 text = f"[{e.get('speaker', role)}]: {text}"
             formatted.append((role, text))
-        return {"start": start, "formatted": formatted, "report": None, "clip_saved": 0}
+        return {"start": start, "formatted": formatted, "report": report, "clip_saved": 0}
 
     # Stage 1 quenching only, one message at a time, so a message reads the same whichever history it sits in. The gated
     # stage 2 looks at the whole list, so the anchored history leaves it out.
@@ -2435,7 +2459,10 @@ class Engine:
         selected, failure = [], None
         try:
             self._count_request(director_model)
-            chat = self.client.chats.create(model=director_model, config=types.GenerateContentConfig(temperature=0.7))
+            chat = self.client.chats.create(
+                model=director_model,
+                config=types.GenerateContentConfig(temperature=0.7, max_output_tokens=96,
+                                                   thinking_config=thinking_config_for(director_model, False)))
             text = _text(chat.send_message(prompt))
             if text:
                 selected = self._ordered_mentions(text, labels)
@@ -2462,7 +2489,10 @@ class Engine:
         )
         try:
             self._count_request(director_model)
-            chat = self.client.chats.create(model=director_model, config=types.GenerateContentConfig(temperature=0.7))
+            chat = self.client.chats.create(
+                model=director_model,
+                config=types.GenerateContentConfig(temperature=0.7, max_output_tokens=48,
+                                                   thinking_config=thinking_config_for(director_model, False)))
             text = _text(chat.send_message(prompt)) or ""
         except Exception as err:
             return None, str(err)[:160]
@@ -2638,6 +2668,8 @@ class Engine:
                 chat = self.client.chats.create(
                     model=m,
                     config=types.GenerateContentConfig(system_instruction=dreams.SYSTEM, temperature=0.5,
+                                                       max_output_tokens=1024,
+                                                       thinking_config=thinking_config_for(m, False),
                                                        safety_settings=safety_settings()))
                 text = _text(chat.send_message(prompt))
                 if text and text.strip():
@@ -2743,6 +2775,8 @@ class Engine:
                 chat = self.client.chats.create(
                     model=m,
                     config=types.GenerateContentConfig(system_instruction=story_bible.SYSTEM, temperature=0.5,
+                                                       max_output_tokens=1536,
+                                                       thinking_config=thinking_config_for(m, False),
                                                        safety_settings=safety_settings()))
                 resp = chat.send_message(prompt)
                 if count_requests:
@@ -2782,6 +2816,8 @@ class Engine:
                 chat = self.client.chats.create(
                     model=m,
                     config=types.GenerateContentConfig(system_instruction=docextract.SYSTEM, temperature=0.4,
+                                                       max_output_tokens=2048,
+                                                       thinking_config=thinking_config_for(m, False),
                                                        safety_settings=safety_settings()))
                 resp = chat.send_message(text)
                 usage = getattr(resp, "usage_metadata", None)
@@ -2811,6 +2847,8 @@ class Engine:
                 chat = self.client.chats.create(
                     model=m,
                     config=types.GenerateContentConfig(system_instruction=offscreen.SYSTEM, temperature=0.8,
+                                                       max_output_tokens=768,
+                                                       thinking_config=thinking_config_for(m, False),
                                                        safety_settings=safety_settings()))
                 text = _text(chat.send_message(prompt))
                 if text and text.strip():
@@ -2843,6 +2881,8 @@ class Engine:
                 chat = self.client.chats.create(
                     model=m,
                     config=types.GenerateContentConfig(system_instruction=tensions.SYSTEM, temperature=0.5,
+                                                       max_output_tokens=768,
+                                                       thinking_config=thinking_config_for(m, False),
                                                        safety_settings=safety_settings()))
                 text = _text(chat.send_message(prompt))
                 if text and text.strip():
@@ -3350,7 +3390,9 @@ class Engine:
                 elif lock is None:
                     chat = self.client.chats.create(
                         model=m,
-                        config=types.GenerateContentConfig(temperature=0.7, safety_settings=safety_settings()),
+                        config=types.GenerateContentConfig(temperature=0.7, max_output_tokens=1024,
+                                                           thinking_config=thinking_config_for(m, False),
+                                                           safety_settings=safety_settings()),
                     )
                     resp = chat.send_message(prompt)
                 else:
@@ -3360,7 +3402,9 @@ class Engine:
                     try:
                         chat = self.client.chats.create(
                             model=m,
-                            config=types.GenerateContentConfig(temperature=0.7, safety_settings=safety_settings()),
+                            config=types.GenerateContentConfig(temperature=0.7, max_output_tokens=1024,
+                                                               thinking_config=thinking_config_for(m, False),
+                                                               safety_settings=safety_settings()),
                         )
                         resp = chat.send_message(prompt)
                     finally:

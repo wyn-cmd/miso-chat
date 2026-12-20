@@ -2,6 +2,22 @@
 
 Notable changes to Miso Chat, newest first. Version numbers follow MAJOR.MINOR.PATCH. The current version is in `VERSION`.
 
+## 1.9.0 - 2026-12-20
+
+This release refreshes the Moonlit, Lantern, and Plexiglass web themes and cuts background token usage on helper calls and cache-anchored solo chats.
+
+### Changed
+- Refreshed Moonlit in web/static/moon.css with quieter hairlines, readable dark and light contrast, themed scrollbars and selection, active sidebar plates, and restored bubble-opacity support.
+- Refreshed Lantern in web/static/lantern.css while keeping Young Serif typography, sharp ledger corners, the ruled chat layout, and the amber lamp palette.
+- Refreshed Plexiglass in web/static/plexiglass.css while keeping frosted glass panes, glowing orbs, asymmetric bubbles, and the actions sheet.
+- Forwarded max_output_tokens through OpenAI-compatible backends via read_max_tokens in llm_backends.py.
+- Disabled thinking and added output token caps on decision, director, dream, story bible, document import, off-screen, tension, and non-cached summary calls in rp_core.py.
+- Added cycle-memoized stage-2 quenching on cache-anchored solo chats so older carry-over messages compress once per save cycle without breaking the cached prefix.
+- Bumped VERSION, client/miso_remote.py, and docs/index.html to 1.9.0.
+
+### Known issues
+- The 1.8.2 known issues still apply.
+
 ## 1.8.5 - 2026-12-15
 
 This release updates the GitHub Pages product site version and package examples to match the latest release, and bumps the server and terminal client to 1.8.5.
