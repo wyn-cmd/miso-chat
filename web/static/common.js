@@ -400,6 +400,10 @@ function foldAccents(text) {
   return out.normalize("NFC");
 }
 
+function normalizeTag(raw) {
+  return foldAccents(String(raw || "").trim().replace(/\s+/g, " ").toLowerCase());
+}
+
 // ---- Birthdays -----------------------------------------------------------------------------------------------
 // A character's birthday comes from its card as {text: "MM-DD" or "YYYY-MM-DD", sign}. A candle shows beside the
 // character on that day, by the reader's own date. Tapping it sprays confetti and opens a note with a few lines the

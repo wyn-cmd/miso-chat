@@ -254,8 +254,8 @@ function renderUsage() {
     // the bar shows what is left: it shrinks as tokens are used
     const { title, w } = tight;
     const left = Math.max(0, w.limit - w.used);
-    const pct = Math.max(0, Math.min(100, 100 - windowShare(w) * 100));
-    $("tokenFill").style.width = pct.toFixed(1) + "%";
+    const fill = Math.max(0, Math.min(1, 1 - windowShare(w)));
+    $("tokenFill").style.setProperty("--fill", fill.toFixed(3));
     $("tokenText").textContent = tr("{left} left", { left: fmt.format(left) });
     meter.title = tr("{window} token budget: {left} of {limit} tokens left, {reset}", { window: tr(title), left: left.toLocaleString(), limit: w.limit.toLocaleString(), reset: w.reset });
   }
@@ -303,7 +303,7 @@ function usageWindow(title, w) {
   track.setAttribute("aria-valuemax", "100");
   track.setAttribute("aria-valuenow", String(Math.round(shown)));
   const fill = el("div", null, "bar-fill");
-  fill.style.width = shown.toFixed(1) + "%";
+  fill.style.setProperty("--fill", (shown / 100).toFixed(3));
   track.append(fill);
   box.append(head, track,
     el("p", tr("{used} of {limit} tokens used", { used: fmtN(w.used), limit: fmtN(w.limit) })),
@@ -589,6 +589,7 @@ function setChatHeader(name) {
   if (iconSet.has(name)) {
     const img = document.createElement("img");
     img.alt = "";
+    img.decoding = "async";
     img.src = "/api/icon/" + encodeURIComponent(name);
     icon.appendChild(img);
   } else {
@@ -1026,6 +1027,7 @@ function iconFor(name) {
     img.alt = "";
     img.src = "/api/icon/" + encodeURIComponent(name);
     img.loading = "lazy";
+    img.decoding = "async";
     icon.appendChild(img);
   } else {
     icon.appendChild(faceIcon(colorMap[name]));
@@ -1128,6 +1130,7 @@ function ownPersonaIcon(p) {
     img.alt = "";
     img.src = "/api/persona-icon/" + encodeURIComponent(p.id) + "?v=" + (personaIconVersion[p.id] || 0);
     img.loading = "lazy";
+    img.decoding = "async";
     icon.appendChild(img);
   } else {
     icon.appendChild(faceIcon(p.color));
@@ -2521,9 +2524,13 @@ if (window.visualViewport) {
   window.visualViewport.addEventListener("scroll", fitToVisibleArea);
 }
 window.addEventListener("resize", fitToVisibleArea);
-// The keyboard only opens while the message box has focus, so the 300ms backstop runs only then.
+// The keyboard only opens while the message box has focus, so the 300ms backstop runs only when needed
+// (skipped on browsers with native interactive-widget support).
+const nativeViewportResize = !!(navigator.virtualKeyboard || CSS.supports("height", "100dvh") && !/iP(hone|ad|od)/.test(navigator.userAgent));
 let fitTimer = null;
-$("msg").addEventListener("focus", () => { if (!fitTimer) fitTimer = setInterval(fitToVisibleArea, 300); });
+$("msg").addEventListener("focus", () => {
+  if (!nativeViewportResize && !fitTimer) fitTimer = setInterval(fitToVisibleArea, 300);
+});
 $("msg").addEventListener("blur", () => { clearInterval(fitTimer); fitTimer = null; fitToVisibleArea(); });
 fitToVisibleArea();
 $("msg").addEventListener("keydown", (e) => {
@@ -2715,7 +2722,7 @@ function metricRow(label, share, note) {
   head.append(el("span", label, null), el("span", note || "", "muted"));
   const track = el("div", null, "bar-track");
   const fill = el("div", null, "bar-fill");
-  fill.style.width = Math.max(0, Math.min(100, (Number(share) || 0) * 100)) + "%";
+  fill.style.setProperty("--fill", Math.max(0, Math.min(1, Number(share) || 0)).toFixed(3));
   track.appendChild(fill);
   box.append(head, track);
   return box;
@@ -2755,7 +2762,7 @@ async function refreshRetention() {
 function setMetric(name, value, band, warn) {
   const pct = Math.max(0, Math.min(100, Number(value) || 0));
   const fill = $(name + "Fill");
-  fill.style.width = pct + "%";
+  fill.style.setProperty("--fill", (pct / 100).toFixed(3));
   $(name + "Val").textContent = tr("{value} of 100", { value: value }) + (band ? " (" + tr(band) + ")" : "");
   const box = fill.closest(".metric");
   if (box) box.classList.toggle("low", !!warn);
@@ -2820,7 +2827,7 @@ function groupMetric(label, value, band, warn) {
   track.className = "bar-track";
   const fill = document.createElement("div");
   fill.className = "bar-fill";
-  fill.style.width = pct + "%";
+  fill.style.setProperty("--fill", (pct / 100).toFixed(3));
   track.append(fill);
   box.append(head, track);
   return box;
@@ -3139,23 +3146,13 @@ document.addEventListener("visibilitychange", () => {
       return { node, home, group };
     });
 
-  // On phones the Undo button sits beside the Tree button; on desktop it returns to its own place.
-  const undo = document.getElementById("undoBtn");
-  const undoHome = document.createComment("home:undoBtn");
-  undo.parentNode.insertBefore(undoHome, undo);
-  const branchTree = document.getElementById("branchTree");
-  // The Tree button stays in the top chat bar on both layouts. The token bar moves: on phones it sits in the bar
-  // (after the usage counter), on desktop it sits right under the prompt box.
-  const treeHome = document.createComment("home:branchTree");
-  branchTree.parentNode.insertBefore(treeHome, branchTree);
-  const tokenBar = document.getElementById("tokenBar");
   // The requests counter and the token bar share a row under the prompt on desktop; on phones they sit in the top bar.
+  const tokenBar = document.getElementById("tokenBar");
   const usage = document.getElementById("usage");
   const usageHome = document.createComment("home:usage");
   usage.parentNode.insertBefore(usageHome, usage);
   const deskMeters = document.getElementById("deskMeters");
-  function placeTree() {
-    if (branchTree.previousSibling !== treeHome) treeHome.parentNode.insertBefore(branchTree, treeHome.nextSibling);
+  function placeMeters() {
     if (phone.matches) {
       if (usage.previousSibling !== usageHome) usageHome.parentNode.insertBefore(usage, usageHome.nextSibling);
       if (tokenBar.previousElementSibling !== usage) usage.insertAdjacentElement("afterend", tokenBar);
@@ -3163,13 +3160,8 @@ document.addEventListener("visibilitychange", () => {
       deskMeters.append(usage, tokenBar);
     }
   }
-  function placeUndo() {
-    // Undo keeps its own place in the chat bar at every width, so the run reads Tree, Roll, Undo, Select.
-    if (undoHome.nextSibling !== undo) undoHome.parentNode.insertBefore(undo, undoHome.nextSibling);
-  }
   function place() {
-    placeTree();
-    placeUndo();
+    placeMeters();
     const locked = document.body.classList.contains("locked");
     for (const p of parts) {
       let dest = null;
@@ -3182,20 +3174,17 @@ document.addEventListener("visibilitychange", () => {
       }
     }
   }
-  const gear = document.getElementById("settingsBtn");
-  const placeGear = () => { if (phone.matches) headerChat.appendChild(gear); };
   const sync = () => document.body.classList.toggle("chat-open", !section.hidden);
   new MutationObserver(sync).observe(section, { attributes: true, attributeFilter: ["hidden"] });
-  const placeAll = () => { place(); placeGear(); };
-  // placeAll only reads the "locked" class, so it runs when that class changes and not on every class change.
+  // place only reads the "locked" class, so it runs when that class changes and not on every class change.
   let wasLocked = document.body.classList.contains("locked");
   new MutationObserver(() => {
     const locked = document.body.classList.contains("locked");
-    if (locked !== wasLocked) { wasLocked = locked; placeAll(); }
+    if (locked !== wasLocked) { wasLocked = locked; place(); }
   }).observe(document.body, { attributes: true, attributeFilter: ["class"] });
-  if (phone.addEventListener) phone.addEventListener("change", placeAll); else phone.addListener(placeAll);
+  if (phone.addEventListener) phone.addEventListener("change", place); else phone.addListener(place);
   sync();
-  placeAll();
+  place();
 })();
 
 // Plexiglass packs the chat bar: Tree, Undo, Roll, Select and the name badge move behind one "..." button

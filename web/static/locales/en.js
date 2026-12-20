@@ -155,7 +155,7 @@ window.MISO_I18N_LOCALES.en = {
     "Enabled": "Enabled",
     "Energy": "Energy",
     "Energy falls over a long conversation and recovers in silence. Affinity grows with each exchange and fades after several days apart. A lonely character may send you a check-in.": "Energy falls over a long conversation and recovers in silence. Affinity grows with each exchange and fades after several days apart. A lonely character may send you a check-in.",
-    "Enter or comma adds one; reuse a tag to group characters; up to 8": "Enter or comma adds one; reuse a tag to group characters; up to 8",
+    "Enter or comma adds one; reuse a tag to group characters; up to 20": "Enter or comma adds one; reuse a tag to group characters; up to 20",
     "Enter the 6-digit code from your authenticator app.": "Enter the 6-digit code from your authenticator app.",
     "Episodic memory (earlier moments recalled by keyword)": "Episodic memory (earlier moments recalled by keyword)",
     "Episodic memory: bring back earlier moments of this chat when the keywords come up again": "Episodic memory: bring back earlier moments of this chat when the keywords come up again",

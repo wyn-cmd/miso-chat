@@ -2,6 +2,33 @@
 
 Notable changes to Miso Chat, newest first. Version numbers follow MAJOR.MINOR.PATCH. The current version is in `VERSION`.
 
+## 1.9.1 - 2026-12-21
+
+This release polishes all four product website themes with live release version syncing, raises the character tag limit to 20 while hiding already-added tag suggestions, and improves web UI rendering efficiency.
+
+### Added
+- Live GitHub latest-release syncing in docs/site.js with a 15-minute sessionStorage cache and 4-second timeout so the site badge, download button, and package install commands stay current without manual edits.
+- Shared normalizeTag() helper in web/static/common.js for consistent tag normalization across the wizard and editor.
+- Reduced-transparency fallback in web/static/plexiglass.css for users who prefer less backdrop blur.
+
+### Changed
+- Polished all four themes (Moonlit, Lantern, Plexiglass, and Hyacinth) in both dark and light modes on docs/site.css to align with the 1.9.0 web themes and meet WCAG AA text contrast.
+- Added keyboard navigation, clipboard failure feedback, image swap transitions, dynamic theme-color updates, and async image decoding on the product website.
+- Raised the allowed character tag count from 8 to 20 across web/profiles.py, web/draft.py, web/static/create.js, web/static/editor.js, web/static/create.html, web/static/app.html, and web/static/locales/en.js.
+- Filtered already-added tags out of the character creation and editing suggestion lists using cached normalized suggestions.
+- Switched ProfileWriter._queue in web/profiles.py to collections.deque with a dedup set and simplified tag_counts() to collections.Counter.
+- Moved progress and token meter bar updates in web/static/style.css and web/static/app.js from width transitions to GPU-friendly scaleX(--fill) transforms.
+- Replaced inline admin panel styles in web/static/admin.js with reusable CSS classes in web/static/style.css.
+- Added content-visibility auto to chat log lines, async decoding to avatar icons, interactive-widget resizes-content to the viewport meta tag, and defer to secondary scripts in web/static/app.html.
+- Skipped the 300ms visual viewport polling interval when the browser supports virtualKeyboard or 100dvh, keeping the fallback for older Safari versions.
+- Bumped VERSION, client/miso_remote.py, and docs/index.html to 1.9.1.
+
+### Removed
+- Removed unused note metadata from docs/site.js, the redundant eyebrow label and inline styles from docs/index.html, and dead header placement helpers from web/static/app.js.
+
+### Known issues
+- The 1.8.2 known issues still apply.
+
 ## 1.9.0 - 2026-12-20
 
 This release refreshes the Moonlit, Lantern, and Plexiglass web themes and cuts background token usage on helper calls and cache-anchored solo chats.

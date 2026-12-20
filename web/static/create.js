@@ -6,7 +6,7 @@ const $ = (id) => document.getElementById(id);
 
 // Same limits as editor.js, web/profiles.py and the server's background checks.
 const TAG_MAX_LEN = 24;
-const TAGS_MAX_COUNT = 8;
+const TAGS_MAX_COUNT = 20;
 const EXAMPLE_LIMIT = 12;
 const BG_MAX = 10;
 const ICON_MAX = 10 * 1024 * 1024;
@@ -316,6 +316,8 @@ function setTags(list) {
   renderTags();
 }
 
+let tagSuggestions = [];
+
 function renderTags() {
   touch();
   const box = $("wzTagBox");
@@ -335,11 +337,27 @@ function renderTags() {
     chip.appendChild(x);
     box.insertBefore(chip, input);
   }
+  renderTagSuggestions();
+}
+
+function renderTagSuggestions() {
+  const list = $("wzTagSuggest");
+  if (!list) return;
+  const used = new Set(tags);
+  const frag = document.createDocumentFragment();
+  for (const t of tagSuggestions) {
+    if (!t.key || used.has(t.key)) continue;
+    const option = document.createElement("option");
+    option.value = t.name;
+    option.label = t.name + " (" + t.count + ")";
+    frag.appendChild(option);
+  }
+  list.replaceChildren(frag);
 }
 
 // Returns false when the tag was refused; the text stays in the box so it can be shortened.
 function addTag(raw) {
-  const tag = foldAccents(String(raw || "").trim().replace(/\s+/g, " ").toLowerCase());
+  const tag = normalizeTag(raw);
   if (!tag) {
     $("wzTagText").value = "";
     return true;
@@ -368,14 +386,10 @@ function flushTagText() {
 async function loadTagSuggestions() {
   try {
     const data = await api("GET", "/api/admin/tags");
-    const list = $("wzTagSuggest");
-    list.replaceChildren();
-    for (const t of data.tags) {
-      const option = document.createElement("option");
-      option.value = t.name;
-      option.label = t.name + " (" + t.count + ")";
-      list.appendChild(option);
-    }
+    tagSuggestions = Array.isArray(data.tags)
+      ? data.tags.map((t) => ({ name: t.name, key: normalizeTag(t.name), count: t.count }))
+      : [];
+    renderTagSuggestions();
   } catch (err) {
     // Suggestions are optional; typing a tag still works.
   }
