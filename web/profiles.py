@@ -15,7 +15,7 @@ from rp_core import MEMORY_MODELS_HEAD, MEMORY_MODELS_TAIL, _text, safety_settin
 
 HEADLINE_MAX = 120
 INFO_MAX = 2000
-TAGS_MAX = 8
+TAGS_MAX = 20
 TAG_MAX = 24
 CARD_MAX = 20000
 PROFILE_FILE = "profile.json"
@@ -239,11 +239,11 @@ def card_prompt(card, known_tags=None):
 
 def tag_counts(root, folders):
     # Tag name and how many characters use it, most used first. Feeds the editor's suggestions.
-    counts = {}
+    counts = collections.Counter()
     for folder in folders:
         prof = read_profile(os.path.join(root, folder))
-        for tag in (prof or {}).get("tags", []):
-            counts[tag] = counts.get(tag, 0) + 1
+        if prof:
+            counts.update(prof.get("tags", ()))
     return sorted(({"name": k, "count": v} for k, v in counts.items()), key=lambda x: (-x["count"], x["name"]))
 
 
@@ -278,7 +278,8 @@ class ProfileWriter:
         self.gate = gate or RateGate(PROFILE_RPM, reserve=PROFILE_RESERVE)
         self.log = log
         self._lock = threading.Lock()
-        self._queue = []          # (folder, user_id) waiting
+        self._queue = collections.deque()  # (folder, user_id) waiting
+        self._queued = set()      # folder names currently in _queue for O(1) dedup
         self._busy = set()        # folders being written now
         self._failed = {}         # folder -> time of last failure
         self._running = False
@@ -287,17 +288,19 @@ class ProfileWriter:
 
     def pending(self):
         with self._lock:
-            return set(self._busy) | {f for f, _ in self._queue}
+            return self._busy | self._queued
 
     def want(self, folders, user_id):
         # Queue the characters that have no profile yet. Safe to call on every page load.
         with self._lock:
+            now = time.time()
             for folder in folders:
-                if folder in self._busy or any(f == folder for f, _ in self._queue):
+                if folder in self._busy or folder in self._queued:
                     continue
-                if time.time() - self._failed.get(folder, 0) < RETRY_SECONDS:
+                if now - self._failed.get(folder, 0) < RETRY_SECONDS:
                     continue
                 self._queue.append((folder, user_id))
+                self._queued.add(folder)
             if self._queue and not self._running:
                 self._running = True
                 threading.Thread(target=self._run, daemon=True).start()
@@ -308,7 +311,8 @@ class ProfileWriter:
                 if not self._queue:
                     self._running = False
                     return
-                folder, user_id = self._queue.pop(0)
+                folder, user_id = self._queue.popleft()
+                self._queued.discard(folder)
                 self._busy.add(folder)
             try:
                 path = os.path.join(self.root, folder)

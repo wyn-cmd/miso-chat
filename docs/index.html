@@ -11,6 +11,7 @@
   <meta property="og:url" content="https://wyn-cmd.github.io/miso-chat/">
   <meta property="og:image" content="https://wyn-cmd.github.io/miso-chat/screenshots/moonlit-desktop-chat.png">
   <meta name="twitter:card" content="summary_large_image">
+  <meta name="theme-color" content="#0b1016">
   <link rel="icon" type="image/svg+xml" href="icon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -31,7 +32,7 @@
       <a class="brand" href="#">
         <img src="icon.svg" alt="Miso Chat icon">
         <span>Miso Chat</span>
-        <span class="ver-pill">v1.9.0</span>
+        <span class="ver-pill" data-release-badge>v1.9.1</span>
       </a>
       <nav class="nav-links" aria-label="Primary">
         <a href="#looks">Looks</a>
@@ -86,7 +87,6 @@
     <section class="hero">
       <div class="wrap hero-grid">
         <div>
-          <p class="eyebrow">Self-hosted roleplay chat</p>
           <h1>Roleplay chat with real memory, built for your own machine.</h1>
           <p class="lead">
             Miso Chat runs locally or on a private server for one person or a small group of friends.
@@ -94,7 +94,7 @@
             &amp; keep every character, memory bank, &amp; chat history under your own roof.
           </p>
           <div class="cta-row">
-            <a class="btn btn-primary" href="https://github.com/wyn-cmd/miso-chat/releases/latest" target="_blank" rel="noopener noreferrer">Download v1.8.2</a>
+            <a class="btn btn-primary" data-release-download href="https://github.com/wyn-cmd/miso-chat/releases/latest" target="_blank" rel="noopener noreferrer">Download v1.9.1</a>
             <a class="btn btn-ghost" href="#install">Install guide</a>
             <a class="btn btn-ghost" href="https://github.com/wyn-cmd/miso-chat" target="_blank" rel="noopener noreferrer">Source on GitHub</a>
           </div>
@@ -110,7 +110,7 @@
         <div class="preview-card">
           <div class="preview-bar">
             <span id="previewLabel" class="preview-label">Moonlit / chat (desktop)</span>
-            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <div class="preview-controls">
               <div class="seg" role="group" aria-label="Screen">
                 <button type="button" data-view="chat" aria-pressed="true">Chat</button>
                 <button type="button" data-view="home" aria-pressed="false">Home</button>
@@ -123,7 +123,7 @@
             </div>
           </div>
           <div id="previewStage" class="preview-stage">
-            <img id="previewImg" src="screenshots/moonlit-desktop-chat.png" alt="Moonlit theme chat view on desktop">
+            <img id="previewImg" src="screenshots/moonlit-desktop-chat.png" alt="Moonlit theme chat view on desktop" decoding="async">
           </div>
         </div>
       </div>
@@ -139,29 +139,29 @@
         </div>
         <div class="looks-grid">
           <button class="look-card" type="button" data-look="moon" data-pick-look="moon" aria-pressed="true">
-            <img class="shot-dark" src="screenshots/looks/moon-dark.jpg" alt="Moonlit home screenshot, dark" width="1280" height="800" loading="lazy">
-            <img class="shot-light" src="screenshots/looks/moon-light.jpg" alt="Moonlit home screenshot, light" width="1280" height="800" loading="lazy">
+            <img class="shot-dark" src="screenshots/looks/moon-dark.jpg" alt="Moonlit home screenshot, dark" width="1280" height="800" loading="lazy" decoding="async">
+            <img class="shot-light" src="screenshots/looks/moon-light.jpg" alt="Moonlit home screenshot, light" width="1280" height="800" loading="lazy" decoding="async">
             <span class="look-title"><span>Moonlit</span><span class="opt-swatches" data-look="moon"><i></i><i></i></span></span>
             <p>The default look. Cool slate surfaces, tonal elevation without heavy shadows, &amp; silver-teal highlights.</p>
             <span class="look-cta">Start chatting</span>
           </button>
           <button class="look-card" type="button" data-look="lantern" data-pick-look="lantern" aria-pressed="false">
-            <img class="shot-dark" src="screenshots/looks/lantern-dark.jpg" alt="Lantern home screenshot, dark" width="1280" height="800" loading="lazy">
-            <img class="shot-light" src="screenshots/looks/lantern-light.jpg" alt="Lantern home screenshot, light" width="1280" height="800" loading="lazy">
+            <img class="shot-dark" src="screenshots/looks/lantern-dark.jpg" alt="Lantern home screenshot, dark" width="1280" height="800" loading="lazy" decoding="async">
+            <img class="shot-light" src="screenshots/looks/lantern-light.jpg" alt="Lantern home screenshot, light" width="1280" height="800" loading="lazy" decoding="async">
             <span class="look-title"><span>Lantern</span><span class="opt-swatches" data-look="lantern"><i></i><i></i></span></span>
             <p>An editorial reading room. Warm soot &amp; washi paper, Young Serif display type, sharp corners, &amp; amber lamp glow.</p>
             <span class="look-cta">Start chatting</span>
           </button>
           <button class="look-card" type="button" data-look="plexiglass" data-pick-look="plexiglass" aria-pressed="false">
-            <img class="shot-dark" src="screenshots/looks/plexiglass-dark.jpg" alt="Plexiglass home screenshot, dark" width="1280" height="800" loading="lazy">
-            <img class="shot-light" src="screenshots/looks/plexiglass-light.jpg" alt="Plexiglass home screenshot, light" width="1280" height="800" loading="lazy">
+            <img class="shot-dark" src="screenshots/looks/plexiglass-dark.jpg" alt="Plexiglass home screenshot, dark" width="1280" height="800" loading="lazy" decoding="async">
+            <img class="shot-light" src="screenshots/looks/plexiglass-light.jpg" alt="Plexiglass home screenshot, light" width="1280" height="800" loading="lazy" decoding="async">
             <span class="look-title"><span>Plexiglass</span><span class="opt-swatches" data-look="plexiglass"><i></i><i></i></span></span>
             <p>Frosted glass panes with soft specular edges floating over glowing blue orbs, adapted for both bright &amp; midnight rooms.</p>
             <span class="look-cta">Start chatting</span>
           </button>
           <button class="look-card" type="button" data-look="hyacinth" data-pick-look="hyacinth" aria-pressed="false">
-            <img class="shot-dark" src="screenshots/looks/hyacinth-dark.jpg" alt="Hyacinth home screenshot, dark" width="1280" height="800" loading="lazy">
-            <img class="shot-light" src="screenshots/looks/hyacinth-light.jpg" alt="Hyacinth home screenshot, light" width="1280" height="800" loading="lazy">
+            <img class="shot-dark" src="screenshots/looks/hyacinth-dark.jpg" alt="Hyacinth home screenshot, dark" width="1280" height="800" loading="lazy" decoding="async">
+            <img class="shot-light" src="screenshots/looks/hyacinth-light.jpg" alt="Hyacinth home screenshot, light" width="1280" height="800" loading="lazy" decoding="async">
             <span class="look-title"><span>Hyacinth</span><span class="opt-swatches" data-look="hyacinth"><i></i><i></i></span></span>
             <p>The classic 1.4.1 layout. Crisp midnight surfaces, Inter typography, &amp; bright sky &amp; violet accents.</p>
             <span class="look-cta">Start chatting</span>
@@ -231,7 +231,7 @@
 
           <div id="panel-desktop" class="install-panel" role="tabpanel">
             <p>Download the Windows NSIS installer, macOS app or Linux AppImage straight from the latest GitHub release. Add your Gemini API key when prompted on first launch.</p>
-            <div class="cta-row" style="margin-bottom:0;">
+            <div class="cta-row cta-row-flush">
               <a class="btn btn-primary" href="https://github.com/wyn-cmd/miso-chat/releases/latest" target="_blank" rel="noopener noreferrer">Open latest release</a>
             </div>
           </div>
@@ -250,11 +250,11 @@ docker compose up -d</pre>
             <p>Install the server package on Debian, Ubuntu, Fedora or RHEL-based distributions with systemd integration included.</p>
             <div class="code-wrap">
               <button class="copy-btn" type="button">Copy</button>
-              <pre># Debian / Ubuntu
-sudo apt install ./miso-chat_1.9.0_all.deb
+              <pre data-release-packages># Debian / Ubuntu
+sudo apt install ./miso-chat_1.9.1_all.deb
 
 # Fedora / RPM
-sudo dnf install ./miso-chat-1.9.0-1.noarch.rpm</pre>
+sudo dnf install ./miso-chat-1.9.1-1.noarch.rpm</pre>
             </div>
           </div>
 
@@ -277,7 +277,7 @@ python -m uvicorn web.app:make_app --factory --host 127.0.0.1 --port 8000</pre>
   <footer>
     <div class="wrap footer-inner">
       <div>
-        <strong style="color:var(--ink);">Miso Chat</strong> (MIT License)<br>
+        <strong class="footer-brand">Miso Chat</strong> (MIT License)<br>
         A personal self-hosted project built for one machine or a private network.
       </div>
       <div class="footer-links">

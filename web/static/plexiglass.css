@@ -660,3 +660,20 @@ html:root[data-look="plexiglass"] .home-search button.icon-btn:hover {
 .plexi-action-grid { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 4px; }
 .plexi-badge-toggle { display: inline-flex; gap: 6px; }
 .plexi-badge-toggle button[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--accent-glow); }
+
+/* Lower-power GPUs and reduced-transparency OS preferences drop blur for crisp opaque panes. */
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-look="plexiglass"] {
+    --glass: rgba(14, 30, 50, 0.94);
+    --glass-strong: rgba(24, 50, 78, 0.96);
+    --glass-chrome: rgba(7, 19, 32, 0.96);
+    --glass-modal: rgba(10, 24, 40, 0.98);
+    --glass-blur: 0px;
+  }
+  :root[data-look="plexiglass"][data-theme="light"] {
+    --glass: rgba(255, 255, 255, 0.95);
+    --glass-strong: rgba(234, 243, 252, 0.97);
+    --glass-chrome: rgba(244, 249, 255, 0.97);
+    --glass-modal: rgba(244, 249, 255, 0.99);
+  }
+}

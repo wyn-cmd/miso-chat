@@ -1,3 +1,17 @@
+Miso Chat 1.9.1 update (from 1.9.0)
+
+This release polishes all four product website themes with live version syncing, raises character tags to 20 while hiding already-added suggestions, and improves web UI rendering efficiency. Existing installs keep their data and settings.
+
+New in 1.9.1
+- Product website themes for Moonlit, Lantern, Plexiglass, and Hyacinth now match the 1.9.0 web styles in both dark and light modes with improved contrast, keyboard menu navigation, and live latest-release syncing.
+- Characters now allow up to 20 tags in both creation and editing, and suggested tags hide any tag that is already added.
+- Progress and token meter bars animate with scaleX transforms, chat log lines use content-visibility auto, admin inline styles moved to CSS classes, and secondary scripts load with defer.
+- Server VERSION, terminal client client/miso_remote.py, and docs/index.html bumped to 1.9.1.
+
+Back up first. Copy the install folder, including .env and data/, before you extract this zip over it. The zip leaves .env, data/ and the character folders alone.
+
+The terminal client is 1.9.1. Run client/miso_remote.py from this zip.
+
 Miso Chat 1.9.0 update (from 1.8.5)
 
 This release refreshes the Moonlit, Lantern, and Plexiglass web themes and cuts background token usage on helper calls and cache-anchored solo chats. Existing installs keep their data and settings.

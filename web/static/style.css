@@ -142,7 +142,7 @@ a { color:var(--accent); }
 /* monthly token budget bar, shown after the request and token counter */
 .token-meter { display:inline-flex; align-items:center; gap:6px; flex:0 1 180px; min-width:80px; }
 .token-meter .bar-track { display:block; flex:0 0 120px; width:120px; height:10px; margin:0; background:var(--bg); }
-.token-meter .bar-fill { display:block; height:100%; background:linear-gradient(135deg, var(--accent), var(--accent-2)); }
+.token-meter .bar-fill { display:block; width:100%; height:100%; transform-origin:left center; transform:scaleX(var(--fill, 0)); background:linear-gradient(135deg, var(--accent), var(--accent-2)); }
 #tokenText { font-size:11px; white-space:nowrap; }
 .token-meter[hidden] { display:none; }
 /* at 80% of a budget the bar and its figure turn amber */
@@ -228,6 +228,15 @@ body.locked .sidebar, body.locked .menu-btn { display: none; }
 .text ul, .text ol { margin: .3em 0 .6em 1.4em; padding: 0; }
 .text h4 { margin: .4em 0; font-size: 1em; }
 .text hr { border: 0; border-top: 1px solid var(--line); margin: .6em 0; }
+#log .line { content-visibility: auto; contain-intrinsic-size: auto 96px; }
+
+/* ---- admin helper classes (replacing inline styles in admin.js) */
+.admin-model-cell { min-width: 320px; white-space: normal; vertical-align: top; }
+.admin-model-opt { white-space: normal; word-break: break-all; }
+.admin-game-row { margin-bottom: 8px; }
+.admin-game-btn { margin-left: 10px; }
+.admin-indent-sm { margin: 2px 0 0 24px; }
+.admin-indent-md { margin: 4px 0 0 24px; }
 .text a { color: var(--accent); }
 
 /* ---- weights: quoted dialogue gets a little extra weight, real **bold** gets more */
@@ -345,7 +354,7 @@ input[type=color] { width: 44px; height: 34px; padding: 2px; }
 .stats .controls { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
 .stats .controls label { min-width: 160px; }
 .bar-track { height: 10px; background: var(--input); border: 1px solid var(--line); border-radius: 999px; overflow: hidden; margin: 6px 0; }
-.bar-fill { height: 100%; width: 0; background: var(--accent); }
+.bar-fill { height: 100%; width: 100%; transform-origin: left center; transform: scaleX(var(--fill, 0)); background: var(--accent); }
 .chart { margin: 0 0 14px; }
 .chart svg { width: 100%; height: auto; display: block; }
 .chart .grid { stroke: var(--line); stroke-width: 1; }
@@ -989,7 +998,7 @@ body.page-art { background: linear-gradient(var(--shade-overlay), var(--shade-ov
 .metric-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 13px; }
 .metric-head > span:first-child { color: var(--text); font-weight: 600; }
 .metric .bar-track { margin: 4px 0 0; height: 8px; background: var(--input); }
-.metric .bar-fill { background: linear-gradient(135deg, var(--accent), var(--accent-2)); transition: width .25s ease; }
+.metric .bar-fill { background: linear-gradient(135deg, var(--accent), var(--accent-2)); transition: transform .25s ease; }
 .metric.low .bar-fill { background: #f0b429; }
 .metric.low .metric-head > span:first-child { color: #f0b429; }
 @media (min-width: 761px) {

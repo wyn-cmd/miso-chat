@@ -292,16 +292,10 @@ async function loadTiers() {
       provCell.appendChild(label);
     }
     tr.appendChild(provCell);
-    const modelCell = el("td");
-    modelCell.style.minWidth = "320px";
-    modelCell.style.whiteSpace = "normal";
-    modelCell.style.verticalAlign = "top";
+    const modelCell = el("td", null, "admin-model-cell");
     if (!data.models.length) modelCell.appendChild(el("span", window.tr("no models set up"), "muted"));
     for (const m of data.models) {
-      const label = el("label", "");
-      label.className = "inline";
-      label.style.whiteSpace = "normal";
-      label.style.wordBreak = "break-all";
+      const label = el("label", "", "inline admin-model-opt");
       const box = el("input");
       box.type = "checkbox";
       box.value = m;
@@ -373,8 +367,7 @@ async function loadGameAssets(g, list) {
     return;
   }
   for (const a of rows) {
-    const row = el("p", "", "muted");
-    row.style.margin = "2px 0 0 24px";
+    const row = el("p", "", "muted admin-indent-sm");
     row.textContent = a.name + " · " + fileSizeText(a.size) + " ";
     const del = el("button", window.tr("Remove"), "ghost small");
     del.type = "button";
@@ -395,8 +388,7 @@ async function loadGameAssets(g, list) {
 
 function assetPanel(g) {
   // One game's files: what it has, and a picker to add pictures, sounds or clips.
-  const box = el("div", null, "stack narrow");
-  box.style.margin = "4px 0 0 24px";
+  const box = el("div", null, "stack narrow admin-indent-md");
   const list = el("div");
   const pick = document.createElement("input");
   pick.type = "file";
@@ -457,8 +449,7 @@ async function loadGames() {
     return;
   }
   for (const g of data.games) {
-    const row = document.createElement("div");
-    row.style.marginBottom = "8px";
+    const row = el("div", null, "admin-game-row");
     const label = el("label", "", "inline");
     const box = document.createElement("input");
     box.type = "checkbox";
@@ -468,9 +459,8 @@ async function loadGames() {
     label.appendChild(document.createTextNode(" " + g.name + (g.source === "imported" ? " (imported)" : "")));
     row.appendChild(label);
     if (g.source === "imported") {
-      const del = el("button", "Delete", "ghost small");
+      const del = el("button", "Delete", "ghost small admin-game-btn");
       del.type = "button";
-      del.style.marginLeft = "10px";
       del.addEventListener("click", async () => {
         if (!window.confirm(window.tr("Remove {name}? Players lose access and its file is deleted.", { name: g.name }))) return;
         try {
@@ -482,9 +472,8 @@ async function loadGames() {
       });
       row.appendChild(del);
     }
-    const filesBtn = el("button", window.tr("Files"), "ghost small");
+    const filesBtn = el("button", window.tr("Files"), "ghost small admin-game-btn");
     filesBtn.type = "button";
-    filesBtn.style.marginLeft = "10px";
     let panel = null;
     filesBtn.addEventListener("click", () => {
       if (panel) {
@@ -497,9 +486,7 @@ async function loadGames() {
     });
     row.appendChild(filesBtn);
     if (g.description) {
-      const p = el("p", g.description, "muted");
-      p.style.margin = "2px 0 0 24px";
-      row.appendChild(p);
+      row.appendChild(el("p", g.description, "muted admin-indent-sm"));
     }
     rows.appendChild(row);
   }

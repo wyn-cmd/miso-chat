@@ -23,7 +23,7 @@ DRAFT_SYSTEM = (
     f"\"headline\": one line under {HEADLINE_MAX} characters for the public card. It must not reveal secrets, "
     "hidden identities, disguises or plot twists.\n"
     f"\"info\": a short public description under {INFO_MAX} characters, with the same rule about secrets.\n"
-    "\"tags\": up to 8 short lowercase tags, each under 24 characters."
+    f"\"tags\": up to {profiles.TAGS_MAX} short lowercase tags, each under {profiles.TAG_MAX} characters."
 )
 
 
@@ -52,7 +52,7 @@ def _parse(raw):
         tags_raw = tags_raw.split(",")
     if not isinstance(tags_raw, list):
         tags_raw = []
-    tags = profiles.parse_tags(", ".join(str(t) for t in tags_raw[:8]))
+    tags = profiles.parse_tags(", ".join(str(t) for t in tags_raw[:profiles.TAGS_MAX]))
     return {
         "name": _str(data.get("name"), 60),
         "character": _str(data.get("character"), CARD_MAX),

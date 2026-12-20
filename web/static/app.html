@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
   <meta name="application-name" content="Miso Chat">
   <meta name="apple-mobile-web-app-title" content="Miso Chat">
   <title>Miso Chat</title>
@@ -139,7 +139,7 @@
           <label>Summary <span class="muted">shown behind the i button; plain prose</span>
             <textarea id="edInfo" rows="5" maxlength="2000"></textarea>
           </label>
-          <label>Tags <span class="muted">Enter or comma adds one; reuse a tag to group characters; up to 8</span>
+          <label>Tags <span class="muted">Enter or comma adds one; reuse a tag to group characters; up to 20</span>
             <div id="edTagBox" class="tag-input"><input id="edTagText" list="edTagSuggest" maxlength="24" autocomplete="off" placeholder="Type a tag" aria-label="Add a tag"></div>
             <datalist id="edTagSuggest"></datalist>
           </label>
@@ -986,8 +986,8 @@
   <script src="/static/markdown.js"></script>
   <script src="/static/tts.js"></script>
   <script src="/static/app.js"></script>
-  <script src="/static/memgraph.js"></script>
-  <script src="/static/palace_audit.js"></script>
-  <script src="/static/security.js"></script>
+  <script src="/static/memgraph.js" defer></script>
+  <script src="/static/palace_audit.js" defer></script>
+  <script src="/static/security.js" defer></script>
 </body>
 </html>

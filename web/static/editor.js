@@ -318,8 +318,9 @@ async function saveCharacter(ev) {
 // Tags are chips. Enter or a comma adds one; Backspace on an empty box removes the last. Stored lower case,
 // so "Dragon" and "dragon" gather the same characters. Limits match TAG_MAX and TAGS_MAX in web/profiles.py.
 let edTags = [];
+let edTagSuggestions = [];
 const TAG_MAX_LEN = 24;
-const TAGS_MAX_COUNT = 8;
+const TAGS_MAX_COUNT = 20;
 
 function setTags(list) {
   edTags = (list || []).slice();
@@ -344,11 +345,27 @@ function renderTags() {
     chip.appendChild(x);
     box.insertBefore(chip, input);
   }
+  renderTagSuggestions();
+}
+
+function renderTagSuggestions() {
+  const list = $("edTagSuggest");
+  if (!list) return;
+  const used = new Set(edTags);
+  const frag = document.createDocumentFragment();
+  for (const t of edTagSuggestions) {
+    if (!t.key || used.has(t.key)) continue;
+    const option = document.createElement("option");
+    option.value = t.name;
+    option.label = t.name + " (" + t.count + ")";
+    frag.appendChild(option);
+  }
+  list.replaceChildren(frag);
 }
 
 // Returns false when the tag was refused; the text stays in the box so it can be shortened.
 function addTag(raw) {
-  const tag = foldAccents(String(raw || "").trim().replace(/\s+/g, " ").toLowerCase());
+  const tag = normalizeTag(raw);
   if (!tag) { $("edTagText").value = ""; return true; }
   if (tag.length > TAG_MAX_LEN) {
     $("edProfileErr").textContent = tr("Tags are {n} characters or fewer.", { n: TAG_MAX_LEN });
@@ -370,18 +387,14 @@ function flushTagText() {
   addTag($("edTagText").value);
 }
 
-// Suggestions are every tag in use, most used first. Reloaded each time the box gets focus.
+// Suggestions are every tag in use not yet added, most used first. Reloaded each time the box gets focus.
 async function loadTagSuggestions() {
   try {
     const data = await api("GET", "/api/admin/tags");
-    const list = $("edTagSuggest");
-    list.textContent = "";
-    for (const t of data.tags) {
-      const option = document.createElement("option");
-      option.value = t.name;
-      option.label = t.name + " (" + t.count + ")";
-      list.appendChild(option);
-    }
+    edTagSuggestions = Array.isArray(data.tags)
+      ? data.tags.map((t) => ({ name: t.name, key: normalizeTag(t.name), count: t.count }))
+      : [];
+    renderTagSuggestions();
   } catch (err) {
     // Suggestions are optional; typing a tag still works.
   }
