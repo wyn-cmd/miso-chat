@@ -125,6 +125,16 @@ def read_config(config):
     return (system or None), temperature, thinking, reasoning
 
 
+def read_max_tokens(config):
+    # Optional max_output_tokens from a genai-style GenerateContentConfig, or None.
+    val = getattr(config, "max_output_tokens", None) if config is not None else None
+    try:
+        n = int(val)
+        return n if n > 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
 def contents_to_messages(contents):
     # genai Content list -> [{'role': 'user'|'assistant', 'content': text}].
     out = []
@@ -457,6 +467,7 @@ class OpenAIStyleChat:
         self.client = client
         self.model = model
         self.system, self.temperature, self.thinking, self.reasoning = read_config(config)
+        self.max_tokens = read_max_tokens(config)
         self.history = contents_to_messages(history)
 
     def _body(self, text, stream):
@@ -465,6 +476,8 @@ class OpenAIStyleChat:
         body = {"model": self.model, "messages": msgs, "stream": stream}
         if self.temperature is not None:
             body["temperature"] = self.temperature
+        if self.max_tokens is not None:
+            body["max_tokens"] = self.max_tokens
         body.update(self.client.thinking_fields(self.thinking, self.reasoning))
         if stream:
             body["stream_options"] = {"include_usage": True}

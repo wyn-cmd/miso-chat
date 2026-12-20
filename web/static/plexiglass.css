@@ -19,7 +19,7 @@
   --color-paper-3: #224468;
   --color-ink: #ecf6ff;
   --color-ink-2: #b9d4ec;
-  --color-muted: #7ea3c4;
+  --color-muted: #84a8c9;
   --color-rule: rgba(143, 210, 247, 0.22);
   --color-accent: #6fc8ff;
   --color-accent-2: #5de0c5;
@@ -47,6 +47,9 @@
   --glass-bubble: 22px 22px 22px 8px;
   --glass-bubble-mine: 22px 22px 8px 22px;
   --glass-scrim: color-mix(in oklab, #071320 56%, transparent);
+  --glass-selection-bg: rgba(111, 200, 255, 0.28);
+  --glass-scroll-thumb: rgba(143, 210, 247, 0.26);
+  --glass-scroll-thumb-hover: rgba(143, 210, 247, 0.42);
 }
 
 /* ---- Light mode (bright room) ---- */
@@ -58,7 +61,7 @@
   --color-paper-3: #eaf3fc;
   --color-ink: #0b1c2c;
   --color-ink-2: #2a4258;
-  --color-muted: #5c7186;
+  --color-muted: #4d6479;
   --color-rule: rgba(20, 60, 100, 0.14);
   --color-accent: #2f9fd8;
   --color-accent-2: #2ca58d;
@@ -83,11 +86,15 @@
   --glass-shadow: 0 24px 60px -30px rgba(40, 90, 130, 0.28);
   --glass-sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0) 40%, rgba(255, 255, 255, 0.18) 100%);
   --glass-scrim: color-mix(in oklab, #f4f9ff 36%, transparent);
+  --glass-selection-bg: rgba(47, 159, 216, 0.22);
+  --glass-scroll-thumb: rgba(20, 60, 100, 0.2);
+  --glass-scroll-thumb-hover: rgba(20, 60, 100, 0.34);
 }
 
 /* The page itself is the light source: four soft blue/teal orbs over a deep midnight or near-white wash,
    matching the Plexiglass room on the product page so the glass always has colour to refract. */
-:root[data-look="plexiglass"] body {
+:root[data-look="plexiglass"] body,
+:root[data-look="plexiglass"] body.centered {
   background:
     radial-gradient(circle at 14% 10%, rgba(47, 159, 216, 0.32) 0, transparent 32%),
     radial-gradient(circle at 84% 8%, rgba(111, 200, 255, 0.22) 0, transparent 28%),
@@ -95,8 +102,10 @@
     radial-gradient(circle at 8% 84%, rgba(76, 152, 224, 0.22) 0, transparent 32%),
     linear-gradient(180deg, #06101c, #0b1c2e);
   background-attachment: fixed;
+  color: var(--color-ink-2);
 }
-:root[data-look="plexiglass"][data-theme="light"] body {
+:root[data-look="plexiglass"][data-theme="light"] body,
+:root[data-look="plexiglass"][data-theme="light"] body.centered {
   background:
     radial-gradient(circle at 14% 10%, rgba(124, 200, 255, 0.52) 0, transparent 30%),
     radial-gradient(circle at 84% 8%, rgba(155, 216, 255, 0.42) 0, transparent 27%),
@@ -104,6 +113,60 @@
     radial-gradient(circle at 8% 84%, rgba(216, 243, 255, 0.72) 0, transparent 30%),
     linear-gradient(180deg, #fbfdff, #eef7ff);
   background-attachment: fixed;
+}
+
+/* Browser surfaces matched to the glass room */
+:root[data-look="plexiglass"] ::selection {
+  background: var(--glass-selection-bg);
+  color: var(--color-ink);
+}
+:root[data-look="plexiglass"] input,
+:root[data-look="plexiglass"] textarea {
+  caret-color: var(--color-accent);
+}
+:root[data-look="plexiglass"] a {
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in oklab, var(--color-accent) 48%, transparent);
+  transition: color 160ms var(--ease-out), text-decoration-color 160ms var(--ease-out);
+}
+:root[data-look="plexiglass"] a:hover {
+  color: var(--color-ink);
+  text-decoration-color: var(--color-accent);
+}
+:root[data-look="plexiglass"] * {
+  scrollbar-width: thin;
+  scrollbar-color: var(--glass-scroll-thumb) transparent;
+}
+:root[data-look="plexiglass"] *::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+:root[data-look="plexiglass"] *::-webkit-scrollbar-track {
+  background: transparent;
+}
+:root[data-look="plexiglass"] *::-webkit-scrollbar-thumb {
+  background: var(--glass-scroll-thumb);
+  border-radius: 999px;
+}
+:root[data-look="plexiglass"] *::-webkit-scrollbar-thumb:hover {
+  background: var(--glass-scroll-thumb-hover);
+}
+:root[data-look="plexiglass"] :focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+:root[data-look="plexiglass"] .tok-totals,
+:root[data-look="plexiglass"] .tok-entries,
+:root[data-look="plexiglass"] .metric-head,
+:root[data-look="plexiglass"] #tokenText,
+:root[data-look="plexiglass"] td {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Strip redesign.css's subtle SVG noise grain overlays so glass stays optical */
+:root[data-look="plexiglass"] header::after,
+:root[data-look="plexiglass"] .composer::after {
+  display: none;
 }
 
 /* The drifting page field stays cool sky-blue in Plexiglass so it harmonises with the orbs. */
@@ -134,6 +197,7 @@
 /* Frosted glass panes for cards, chat bubbles, dialogs and raised surfaces. */
 :root[data-look="plexiglass"] .line,
 :root[data-look="plexiglass"] .card,
+:root[data-look="plexiglass"] body.centered .card,
 :root[data-look="plexiglass"] .home-card,
 :root[data-look="plexiglass"] .example-row,
 :root[data-look="plexiglass"] .msg-wrap,
@@ -176,6 +240,14 @@
   backdrop-filter: blur(24px) saturate(1.4);
   -webkit-backdrop-filter: blur(24px) saturate(1.4);
 }
+:root[data-look="plexiglass"] dialog::backdrop {
+  background: rgba(4, 12, 22, 0.54);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+:root[data-look="plexiglass"][data-theme="light"] dialog::backdrop {
+  background: rgba(11, 28, 44, 0.22);
+}
 :root[data-look="plexiglass"] .sheet {
   background: rgba(4, 12, 22, 0.56);
   backdrop-filter: blur(6px);
@@ -201,6 +273,7 @@
   border: 1px solid var(--glass-border);
   border-radius: calc(var(--radius-card) - 6px);
   box-shadow: inset 0 1px 0 var(--glass-edge);
+  transition: background-color 150ms var(--ease-out), border-color 150ms var(--ease-out), box-shadow 150ms var(--ease-out);
 }
 :root[data-look="plexiglass"] #settingsSheet .set-card:hover,
 :root[data-look="plexiglass"] #settingsSheet .set-card:focus-visible {
@@ -213,6 +286,9 @@
 }
 
 /* Home cards over art keep the frosted border and hover lift cleanly. */
+:root[data-look="plexiglass"] .home-card {
+  transition: background-color 160ms var(--ease-out), border-color 160ms var(--ease-out), box-shadow 160ms var(--ease-out);
+}
 :root[data-look="plexiglass"] .home-card:hover {
   background-color: var(--glass-strong);
   border-color: var(--color-accent);
@@ -220,6 +296,29 @@
 :root[data-look="plexiglass"] .home-card.has-art {
   background: var(--glass);
   border: 1px solid var(--glass-border);
+}
+:root[data-look="plexiglass"] .home-card.has-art:hover {
+  border-color: var(--color-accent);
+}
+:root[data-look="plexiglass"] .home-card.has-art .home-tag,
+:root[data-look="plexiglass"] .home-card.has-art .home-info {
+  background: var(--glass-chrome);
+  color: var(--color-ink);
+  border: 1px solid var(--glass-border);
+}
+:root[data-look="plexiglass"] .home-tag,
+:root[data-look="plexiglass"] .tag-chip {
+  background: var(--glass);
+  color: var(--color-ink-2);
+  border: 1px solid var(--glass-border);
+  box-shadow: inset 0 1px 0 var(--glass-edge);
+}
+:root[data-look="plexiglass"] .tag-chip.on,
+:root[data-look="plexiglass"] .home-tag.on {
+  background: var(--cta-bg);
+  color: var(--cta-ink);
+  border-color: transparent;
+  box-shadow: none;
 }
 :root[data-look="plexiglass"] .home-card .home-open,
 :root[data-look="plexiglass"] .home-card .home-open:hover {
@@ -247,6 +346,8 @@ html:root[data-look="plexiglass"] .home-search button.icon-btn:hover {
   background-color: color-mix(in oklab, var(--glass-bubble-base) var(--bubble-alpha, 72%), transparent);
   border-radius: var(--glass-bubble);
   padding: var(--space-sm) var(--space-md);
+  line-height: 1.62;
+  transition: background-color 150ms var(--ease-out), border-color 150ms var(--ease-out), box-shadow 150ms var(--ease-out);
 }
 :root[data-look="plexiglass"] .line.mine,
 :root[data-look="plexiglass"] .line.mine:not(.note) {
@@ -266,6 +367,12 @@ html:root[data-look="plexiglass"] .home-search button.icon-btn:hover {
   border-radius: 0 var(--radius-field) var(--radius-field) 0;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
+}
+:root[data-look="plexiglass"] .line.picked {
+  border-color: var(--color-accent);
+  box-shadow:
+    inset 0 1px 0 var(--glass-edge),
+    0 0 0 2px var(--accent-soft, transparent);
 }
 :root[data-look="plexiglass"] #log.novel .line,
 :root[data-look="plexiglass"] #log.novel .line.mine {
@@ -320,11 +427,12 @@ html:root[data-look="plexiglass"] .home-search button.icon-btn:hover {
   box-shadow: inset 0 1px 0 var(--glass-edge);
   backdrop-filter: blur(12px) saturate(1.35);
   -webkit-backdrop-filter: blur(12px) saturate(1.35);
+  transition: background-color 150ms var(--ease-out), border-color 150ms var(--ease-out), box-shadow 150ms var(--ease-out), transform 120ms var(--ease-out);
 }
-:root[data-look="plexiglass"] button.ghost:hover,
-:root[data-look="plexiglass"] button.icon-btn:hover,
-:root[data-look="plexiglass"] .icon-btn:hover,
-:root[data-look="plexiglass"] button.call-round:hover {
+:root[data-look="plexiglass"] button.ghost:hover:not(:disabled),
+:root[data-look="plexiglass"] button.icon-btn:hover:not(:disabled),
+:root[data-look="plexiglass"] .icon-btn:hover:not(:disabled),
+:root[data-look="plexiglass"] button.call-round:hover:not(:disabled) {
   background-color: var(--glass-strong);
   border-color: var(--color-accent);
   color: var(--color-ink);
@@ -332,11 +440,23 @@ html:root[data-look="plexiglass"] .home-search button.icon-btn:hover {
     inset 0 1px 0 var(--glass-edge),
     0 0 0 3px var(--accent-soft, transparent);
 }
+:root[data-look="plexiglass"] button.ghost:active:not(:disabled),
+:root[data-look="plexiglass"] button.icon-btn:active:not(:disabled),
+:root[data-look="plexiglass"] button.call-round:active:not(:disabled) {
+  transform: translateY(1px);
+}
+:root[data-look="plexiglass"] button.ghost:disabled {
+  color: var(--color-muted);
+  border-color: var(--color-rule);
+  background-image: none;
+  box-shadow: none;
+  cursor: not-allowed;
+}
 :root[data-look="plexiglass"] button.danger {
   color: var(--color-error);
   border-color: color-mix(in oklab, var(--color-error) 55%, transparent);
 }
-:root[data-look="plexiglass"] button.danger:hover {
+:root[data-look="plexiglass"] button.danger:hover:not(:disabled) {
   background-color: color-mix(in oklab, var(--color-error) 16%, transparent);
   border-color: var(--color-error);
 }
@@ -361,16 +481,22 @@ html:root[data-look="plexiglass"] .home-search button.icon-btn:hover {
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.25),
     0 12px 26px -14px rgba(0, 12, 28, 0.45);
+  transition: background-color 150ms var(--ease-out), transform 120ms var(--ease-out), box-shadow 150ms var(--ease-out);
 }
-:root[data-look="plexiglass"] #sendBtn:hover,
-:root[data-look="plexiglass"] button:not(.ghost):not(.danger):not(.char-item):not(.icon-btn):not(.dice-btn):not(.del-btn):not(.home-info):not(.home-open):not(.set-card):not(.wz-pill):not(.wz-route):not(.fav-star):not(.call-round):hover {
+:root[data-look="plexiglass"] #sendBtn:hover:not(:disabled),
+:root[data-look="plexiglass"] button:not(.ghost):not(.danger):not(.char-item):not(.icon-btn):not(.dice-btn):not(.del-btn):not(.home-info):not(.home-open):not(.set-card):not(.wz-pill):not(.wz-route):not(.fav-star):not(.call-round):hover:not(:disabled) {
   background: var(--cta-hover);
+}
+:root[data-look="plexiglass"] #sendBtn:active:not(:disabled),
+:root[data-look="plexiglass"] button:not(.ghost):not(.danger):not(.char-item):not(.icon-btn):not(.dice-btn):not(.del-btn):not(.home-info):not(.home-open):not(.set-card):not(.wz-pill):not(.wz-route):not(.fav-star):not(.call-round):active:not(:disabled) {
+  transform: translateY(1px);
 }
 :root[data-look="plexiglass"] button:not(.ghost):disabled {
   background: var(--glass);
   color: var(--color-muted);
   border-color: var(--color-rule);
   box-shadow: none;
+  cursor: not-allowed;
 }
 
 /* Inputs, selects and textareas are frosted glass fields; selects keep their custom dropdown caret. */
@@ -385,6 +511,7 @@ html:root[data-look="plexiglass"] .home-search button.icon-btn:hover {
   box-shadow: inset 0 1px 0 var(--glass-edge);
   backdrop-filter: blur(10px) saturate(1.3);
   -webkit-backdrop-filter: blur(10px) saturate(1.3);
+  transition: border-color 150ms var(--ease-out), box-shadow 150ms var(--ease-out), background-color 150ms var(--ease-out);
 }
 :root[data-look="plexiglass"] select {
   background-image:
@@ -397,6 +524,20 @@ html:root[data-look="plexiglass"] .home-search button.icon-btn:hover {
 }
 :root[data-look="plexiglass"] select.font-select {
   background-position: calc(100% - 14px) 50%, calc(100% - 9px) 50%, 0 0;
+}
+:root[data-look="plexiglass"] select option,
+:root[data-look="plexiglass"] select optgroup {
+  background: var(--color-paper-2);
+  color: var(--color-ink);
+}
+:root[data-look="plexiglass"] input[type=color] {
+  border: 1px solid var(--glass-border);
+  box-shadow: none;
+}
+:root[data-look="plexiglass"] input[type=checkbox],
+:root[data-look="plexiglass"] input[type=radio],
+:root[data-look="plexiglass"] input[type=range] {
+  accent-color: var(--color-accent);
 }
 :root[data-look="plexiglass"] input:not([type=checkbox]):not([type=radio]):not([type=color]):not([type=file]):not([type=range]):focus,
 :root[data-look="plexiglass"] select:focus,
@@ -420,24 +561,51 @@ html:root[data-look="plexiglass"] .home-search button.icon-btn:hover {
   -webkit-backdrop-filter: none;
 }
 
-/* Sidebar items deepen the frost on hover and carry an accent edge when active. */
+/* Bars, meters, and tables */
+:root[data-look="plexiglass"] .bar-track,
+:root[data-look="plexiglass"] .metric .bar-track,
+:root[data-look="plexiglass"] .token-meter .bar-track {
+  background: var(--glass);
+  box-shadow: inset 0 0 0 1px var(--color-rule);
+}
+:root[data-look="plexiglass"] .bar-fill,
+:root[data-look="plexiglass"] .token-meter .bar-fill {
+  background: var(--color-accent);
+}
+:root[data-look="plexiglass"] th {
+  color: var(--color-muted);
+  border-bottom-color: var(--color-rule);
+}
+:root[data-look="plexiglass"] td {
+  border-bottom-color: color-mix(in oklab, var(--color-rule) 72%, transparent);
+}
+
+/* Sidebar items deepen the frost on hover and carry a luminous glass rim when active. */
+:root[data-look="plexiglass"] .sidebar .char-item,
+:root[data-look="plexiglass"] .sheet .char-item,
 :root[data-look="plexiglass"] .char-item {
   background: transparent;
   border: 1px solid transparent;
   border-radius: var(--radius-field);
+  box-shadow: none;
+  transition: background-color 150ms var(--ease-out), border-color 150ms var(--ease-out), box-shadow 150ms var(--ease-out);
 }
+:root[data-look="plexiglass"] .sidebar .char-item:hover:not(:disabled),
+:root[data-look="plexiglass"] .sheet .char-item:hover:not(:disabled),
 :root[data-look="plexiglass"] .char-item:hover:not(:disabled) {
   background-color: var(--glass);
   background-image: var(--glass-sheen);
   border-color: var(--color-rule);
 }
+:root[data-look="plexiglass"] .sidebar .char-item.active,
+:root[data-look="plexiglass"] .sheet .char-item.active,
 :root[data-look="plexiglass"] .char-item.active {
   background-color: var(--glass-strong);
   background-image: var(--glass-sheen);
-  border-color: var(--glass-border);
+  border-color: color-mix(in oklab, var(--color-accent) 46%, var(--glass-border));
   box-shadow:
     inset 0 1px 0 var(--glass-edge),
-    inset 3px 0 0 var(--color-accent);
+    0 0 0 1px color-mix(in oklab, var(--color-accent) 18%, transparent);
 }
 
 /* Icons and avatars sit in a softly rounded pane rim. */
